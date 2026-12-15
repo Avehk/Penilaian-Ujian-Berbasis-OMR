@@ -8,7 +8,8 @@ from modules import shell
 
 
 def show():
-    st.caption("Generate lembar jawaban A4 siap cetak berdasarkan template aktif.")
+    st.header("Lembar Jawaban")
+    st.caption("Hasil PDF A4 siap cetak berdasarkan template aktif.")
 
     tmpl_dict = st.session_state.get("current_template")
     if not tmpl_dict:
@@ -58,7 +59,7 @@ def show():
         "Pastikan hasil cetak tajam dan marker sudut terlihat jelas."
     )
 
-    if st.button("Generate Lembar Jawaban PDF", type="primary", width="stretch"):
+    if st.button("Generate PDF", type="primary", width="stretch"):
         with st.spinner("Membuat PDF..."):
             try:
                 pdf_bytes, layout = PDFGenerator().generate_answer_sheet(tmpl)

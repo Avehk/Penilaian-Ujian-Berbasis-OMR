@@ -8,15 +8,24 @@ import streamlit as st
 from modules.report_generator import ReportGenerator
 from modules.storage import StorageManager
 from modules.grading import GradingResult, QuestionResult
-from modules import shell
+from modules import shell, ui
 
 storage = StorageManager()
 report_gen = ReportGenerator()
 
 
 def show():
-    st.caption("Lihat hasil, koreksi jawaban yang tidak pasti, dan ekspor laporan.")
-
+    st.header("Hasil & Laporan")
+    tmpl_dict = st.session_state.get("current_template") or {}
+    ui.render_grading_context(
+        None if not tmpl_dict else (
+            tmpl_dict.get("title", "—"),
+            tmpl_dict.get("num_questions", 0),
+            tmpl_dict.get("num_options", 0),
+        ),
+        tmpl_dict.get("answer_key", {}),
+        tmpl_dict.get("option_labels", ["A", "B", "C", "D", "E"]),
+    )
     results = st.session_state.get("grading_results", [])
     if not results:
         st.info("Belum ada hasil pada sesi ini. Proses lembar jawaban di halaman Scanner.")
@@ -44,9 +53,10 @@ def show():
 
     st.divider()
     st.subheader("Ekspor")
+    st.warning("Penyimpanan di Streamlit Cloud bersifat sementara. Unduh hasil sebelum keluar.")
     e1, e2, e3 = st.columns(3)
     with e1:
-        st.download_button("Download CSV", data=storage.export_csv(results),
+        st.download_button("Ekspor CSV", data=storage.export_csv(results),
             file_name=f"hasil_{datetime.now().strftime('%Y%m%d_%H%M')}.csv", mime="text/csv", width="stretch")
     with e2:
         # strip large binary fields from JSON export
@@ -54,23 +64,34 @@ def show():
         for r in results:
             x = {k: v for k, v in r.items() if k not in ("annotated_image_bytes", "viz_stages")}
             slim.append(x)
-        st.download_button("Download JSON", data=storage.export_json(slim),
+        st.download_button("Ekspor JSON", data=storage.export_json(slim),
             file_name=f"hasil_{datetime.now().strftime('%Y%m%d_%H%M')}.json", mime="application/json", width="stretch")
     with e3:
-        if st.button("Buat PDF Laporan Kelas", width="stretch"):
+        if st.button("Buat PDF Laporan Kelas", width="stretch", type="primary"):
             try:
                 st.session_state["batch_pdf"] = report_gen.generate_batch_report(successful)
                 st.success("Laporan kelas siap diunduh.")
             except Exception as e:
                 st.error(f"Gagal: {e}")
     if st.session_state.get("batch_pdf"):
-        st.download_button("Download PDF Laporan Kelas", data=st.session_state["batch_pdf"],
+        st.download_button("Ekspor PDF Laporan Kelas", data=st.session_state["batch_pdf"],
             file_name=f"laporan_kelas_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf", mime="application/pdf", type="primary")
 
     st.divider()
     st.subheader("Tabel Hasil")
+    filter_label = st.selectbox(
+        "Filter status", ["Semua", "Berhasil", "Gagal", "Perlu ditinjau"], horizontal=True,
+    )
+    if filter_label == "Berhasil":
+        shown = successful
+    elif filter_label == "Gagal":
+        shown = failed
+    elif filter_label == "Perlu ditinjau":
+        shown = needs_review
+    else:
+        shown = results
     rows = []
-    for r in results:
+    for r in shown:
         rows.append({
             "File": r.get("source_file", "—"),
             "NIM": r.get("nim", "—"),
@@ -205,4 +226,4 @@ def _to_gr(r):
     )
 
 if __name__ == "__main__":
-    shell.run_page("results", show)
+    shell.run_page("results", show, show_sidebar_status=False)

@@ -6,6 +6,7 @@ from modules import shell
 
 
 def show():
+    st.header("Pengaturan")
     tab_settings, tab_about = st.tabs(["Pengaturan", "Tentang Aplikasi"])
     with tab_settings:
         _settings_tab()
@@ -76,7 +77,7 @@ def _settings_tab():
 
     st.divider()
     st.markdown("#### Kelola Data Sesi")
-    st.caption("Data sesi hanya ada selama sesi aktif (di Streamlit Cloud bisa hilang saat restart). Ekspor data penting.")
+    st.warning("Penyimpanan di Streamlit Cloud bersifat sementara. Ekspor data penting sebelum keluar.")
     if st.button("Hapus Data Sesi", type="secondary"):
         st.session_state["confirm_clear_session"] = True
     if st.session_state.get("confirm_clear_session"):
@@ -120,7 +121,7 @@ Streamlit, OpenCV, NumPy, Pillow, ReportLab, Pandas, Matplotlib. Penyimpanan fil
 ### Menjalankan lokal
 ```bash
 pip install -r requirements.txt
-streamlit run app.py
+python -m streamlit run app.py
 ```
 
 ### Catatan privasi/penyimpanan

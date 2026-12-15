@@ -1,5 +1,6 @@
 """
-Auto Grading / Scanner page — upload or capture answer sheets and run OMR processing.
+Scan & Grading page — capture/upload on the left, results on the right.
+Processing logic is unchanged; this module only arranges presentation.
 """
 import io
 from datetime import datetime
@@ -12,104 +13,33 @@ from modules.pipeline import OMRPipeline
 from modules.image_preprocessing import ImagePreprocessor
 from modules.visualization import Visualizer
 from modules.storage import StorageManager
-from modules import shell
+from modules import shell, ui
 
 storage = StorageManager()
 visualizer = Visualizer()
 
+STAGE_GROUPS = (
+    ("Gambar & preprocessing", ("Original", "Grayscale", "Blur", "Threshold", "Edges")),
+    ("Deteksi marker & kertas", ("Contours", "Paper Detected")),
+    ("Koreksi perspektif", ("Warped",)),
+    ("Bubble & anotasi", ("Bubble Grid", "Annotated")),
+)
 
-def show():
-    st.caption("Upload foto/scan lembar jawaban. Deteksi marker, NIM, dan jawaban berjalan otomatis (tanpa threshold manual).")
 
-    tmpl_dict = st.session_state.get("current_template")
-    if not tmpl_dict:
-        st.error("Belum ada template aktif.")
-        if st.button("Ke Template Builder", type="primary"):
-            shell.go("templates")
-        return
-
-    try:
-        tmpl = TemplateBuilder().import_from_dict(tmpl_dict)
-    except Exception as e:
-        st.error(f"Template tidak dapat dimuat: {e}"); return
-
-    st.success(f"Template aktif: **{tmpl.title}** — {tmpl.num_questions} soal, opsi {', '.join(tmpl.option_labels)}")
-    st.warning("Untuk akurasi terbaik, gunakan lembar jawaban yang di-**generate dari aplikasi ini** (PDF). Foto/scan: 4 marker sudut terlihat, terang, tajam, tegak lurus.")
-
-    mode_label = st.radio(
-        "Mode pemrosesan", ["Sederhana", "Visualisasi Lengkap"],
-        index=0 if st.session_state.get("processing_mode", "simple") == "simple" else 1,
-        horizontal=True,
-    )
-    full_viz = mode_label == "Visualisasi Lengkap"
-    st.session_state["processing_mode"] = "full_visualization" if full_viz else "simple"
-
-    tab_up, tab_cam = st.tabs(["Upload Gambar", "Kamera"])
-    with tab_up:
-        files = st.file_uploader("Pilih gambar lembar jawaban", type=["jpg","jpeg","png"], accept_multiple_files=True, key="scanner_upload")
-        file_items = []
-        if files:
-            for f in files:
-                try: b = f.getvalue()
-                except Exception:
-                    try: b = f.read()
-                    except Exception: b = b""
-                if b: file_items.append((getattr(f, "name", "upload"), b))
-
-        if not file_items:
-            st.info("Belum ada file dipilih.")
-        else:
-            st.write(f"{len(file_items)} file siap diproses.")
-            with st.expander("Preview", expanded=len(file_items)<=4):
-                cols = st.columns(min(len(file_items),3))
-                for i,(name,b) in enumerate(file_items):
-                    try: cols[i%3].image(Image.open(io.BytesIO(b)), caption=name, width="stretch")
-                    except Exception: cols[i%3].warning(f"Preview gagal: {name}")
-            c1,c2 = st.columns(2)
-            if c1.button(f"Proses & Nilai ({len(file_items)} file)", type="primary", width="stretch", key="btn_proc"):
-                _process_batch(file_items, tmpl, full_viz)
-            if c2.button("Hapus Hasil Sesi", width="stretch", key="btn_clr"):
-                st.session_state["grading_results"]=[]; st.session_state["last_scan_outputs"]=[]; st.rerun()
-
-    with tab_cam:
-        st.markdown(
-            """
-            <div class="omr-card">
-              <b>Tips foto webcam</b>
-              <ul class="omr-muted" style="margin:6px 0 0 18px; padding:0;">
-                <li>Kertas mengisi frame; ke-4 marker sudut terlihat jelas.</li>
-                <li>Cahaya terang tanpa silau/bayangan, fokus, dan tahan HP tetap.</li>
-                <li>Isi bulatan gelap &amp; penuh. Foto HD dari galeri lebih akurat daripada webcam.</li>
-              </ul>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        cam_key = st.session_state.get("cam_key", 0)
-        cam = st.camera_input("Ambil foto", key=f"cam_input_{cam_key}")
-        if cam is not None:
-            data = cam.getvalue()
-            _show_quality(data, cam_key)
-            st.image(data, caption="Foto", width="stretch")
-            if st.button("Proses Foto Ini", type="primary", key="btn_cam"):
-                if data:
-                    res = _run_one(data, "camera.jpg", tmpl, full_viz)
-                    st.session_state.setdefault("grading_results", []).append(res["summary"])
-                    st.session_state.setdefault("last_scan_outputs", []).append(res)
-                    _render_one(res)
-
-    outputs = st.session_state.get("last_scan_outputs", [])
-    if outputs:
-        st.divider(); st.subheader("Hasil Terakhir")
-        okn = sum(1 for o in outputs if o["summary"].get("processing_status")=="success")
-        st.write(f"Berhasil: {okn}/{len(outputs)}")
-        for out in outputs[-8:]: _render_one(out, compact=True)
-        if st.button("Ke Hasil & Laporan", type="primary", key="goto_res"):
-            shell.go("results")
+def _friendly_error(msg: str) -> str:
+    low = (msg or "").lower()
+    if "marker" in low:
+        return "Marker sudut tidak terdeteksi. Coba foto lebih tegak dan terang, serta pastikan keempat marker sudut terlihat."
+    if "perspektif" in low:
+        return "Koreksi perspektif gagal. Letakkan kertas lebih rata saat memotret."
+    if "gambar" in low or "decode" in low or "memuat" in low:
+        return "Gambar tidak dapat dibaca. Gunakan file JPG atau PNG yang valid."
+    if "template" in low:
+        return "Template tidak sesuai dengan lembar jawaban. Periksa template aktif."
+    return "Pemrosesan belum berhasil. Gunakan foto yang terang, tajam, dan seluruh markernya terlihat."
 
 
 def _show_quality(data: bytes, cam_key: int):
-    """Quick pre-flight quality check on the captured frame (no OMR run)."""
     try:
         preprocessor = ImagePreprocessor()
         img = preprocessor.load_image(data)
@@ -121,108 +51,354 @@ def _show_quality(data: bytes, cam_key: int):
     w, h = quality.get("resolution", (0, 0))
     if warnings:
         detail = " · ".join(str(x).rstrip(".") for x in warnings)
-        st.warning(
-            "Kualitas foto perlu diperbaiki: " + detail
-            + ". Anda tetap bisa memproses, tapi hasil mungkin kurang akurat."
-        )
+        st.warning("Perbaiki foto sebelum memproses: " + detail + ".")
     else:
-        st.success(
-            f"Kualitas foto baik ({w}×{h}, ketajaman {quality.get('blur_score', 0):.0f})."
-        )
+        st.success(f"Kualitas foto baik ({w}×{h}, ketajaman {quality.get('blur_score', 0):.0f}).")
 
-    if st.button("🔄 Ambil Ulang", key=f"retake_{cam_key}"):
+    if st.button("Ambil Ulang", key=f"retake_{cam_key}"):
         st.session_state["cam_key"] = cam_key + 1
         st.rerun()
 
 
+def _template_switcher(tmpl_dict: dict):
+    """Switch the active template without leaving the Scan page."""
+    builder = TemplateBuilder()
+    items = builder.list_templates()
+    current_id = str(tmpl_dict.get("id", ""))
+    options = ["__current__", "__default__"]
+    labels = {
+        "__current__": f"{tmpl_dict.get('title', '—')} (aktif)",
+        "__default__": "Muat Template Default",
+    }
+    for item in items:
+        key = f"file:{item['id']}"
+        if item["id"] == current_id:
+            continue
+        options.append(key)
+        labels[key] = f"{item['title']} · {item['num_questions']} soal"
+
+    picked = st.selectbox(
+        "Ganti template", options, format_func=lambda k: labels[k],
+        key="scanner_template_switch",
+    )
+    if picked == "__current__":
+        return
+
+    try:
+        if picked == "__default__":
+            obj = builder.get_default_template()
+            try:
+                builder.export_to_json(obj)
+            except Exception:
+                pass
+        else:
+            wanted = picked.split(":", 1)[1]
+            path = next(i["filepath"] for i in items if i["id"] == wanted)
+            obj = builder.import_from_json(path)
+    except Exception as exc:
+        st.error(f"Gagal memuat template: {exc}")
+        return
+
+    old = st.session_state.get("last_grading_template")
+    if st.session_state.get("grading_results") and old and old != obj.title:
+        st.session_state["template_switch_notice"] = (
+            f"Hasil sebelumnya memakai template {old}. "
+            f"Scan berikutnya memakai {obj.title}."
+        )
+    shell.activate_template(obj)
+    st.session_state.pop("scanner_template_switch", None)
+    st.rerun()
+
+
+def show():
+    st.header("Scan & Grading")
+    tmpl_dict = st.session_state.get("current_template")
+    if not tmpl_dict:
+        with st.container(border=True):
+            st.markdown('<div class="omr-panel-title">Belum ada template aktif</div>', unsafe_allow_html=True)
+            st.write("Aktifkan template terlebih dahulu agar jawaban dapat dinilai.")
+            if st.button("Buka Template", type="primary"):
+                shell.go("templates")
+        return
+
+    try:
+        tmpl = TemplateBuilder().import_from_dict(tmpl_dict)
+    except Exception as exc:
+        st.error(f"Template tidak dapat dimuat: {exc}")
+        return
+
+    ui.render_grading_context(
+        (
+            tmpl_dict.get("title", "—"),
+            tmpl_dict.get("num_questions", 0),
+            tmpl_dict.get("num_options", 0),
+        ),
+        tmpl_dict.get("answer_key", {}),
+        tmpl_dict.get("option_labels", ["A", "B", "C", "D", "E"]),
+        switcher=lambda: _template_switcher(tmpl_dict),
+    )
+
+    left, right = st.columns([1, 1], gap="large")
+
+    with left:
+        st.subheader("Input lembar jawaban")
+        st.caption("Gunakan lembar jawaban PDF dari aplikasi ini. Empat marker sudut harus terlihat.")
+        mode_label = st.radio(
+            "Sumber gambar", ["Unggah Gambar", "Kamera"],
+            index=0 if st.session_state.get("processing_mode", "simple") == "simple" else 1,
+            horizontal=True,
+        )
+        # Radio only chooses the input source. All pipeline stages are
+        # captured so they can be shown in the results panel.
+        full_viz = True
+
+        tab_up, tab_cam = st.tabs(["Unggah Gambar", "Kamera"])
+        with tab_up:
+            files = st.file_uploader(
+                "Pilih JPG/PNG", type=["jpg", "jpeg", "png"],
+                accept_multiple_files=True, key="scanner_upload",
+            )
+            file_items = []
+            for f in files or []:
+                try:
+                    raw = f.getvalue()
+                except Exception:
+                    try:
+                        raw = f.read()
+                    except Exception:
+                        raw = b""
+                if raw:
+                    file_items.append((getattr(f, "name", "upload"), raw))
+            if not file_items:
+                st.info("Belum ada file dipilih.")
+            else:
+                st.write(f"{len(file_items)} file siap diproses.")
+                with st.expander("Pratinjau", expanded=len(file_items) <= 4):
+                    cols = st.columns(min(len(file_items), 3))
+                    for i, (name, raw) in enumerate(file_items):
+                        try:
+                            cols[i % 3].image(Image.open(io.BytesIO(raw)), caption=name, width="stretch")
+                        except Exception:
+                            cols[i % 3].warning(f"Pratinjau gagal: {name}")
+                if st.button(f"Proses Scan ({len(file_items)} file)", type="primary", key="btn_proc"):
+                    _process_batch(file_items, tmpl, full_viz)
+                if st.button("Hapus Hasil Sesi", key="btn_clr"):
+                    st.session_state["grading_results"] = []
+                    st.session_state["last_scan_outputs"] = []
+                    st.rerun()
+
+        with tab_cam:
+            st.markdown(
+                """
+                <div class="omr-panel">
+                  <b>Panduan foto</b>
+                  <ul class="omr-muted" style="margin:8px 0 0 18px; padding:0;">
+                    <li>Kertas mengisi frame; keempat marker sudut terlihat.</li>
+                    <li>Cahaya terang tanpa silau, fokus, dan tahan perangkat tetap.</li>
+                    <li>Isi bulatan gelap dan penuh.</li>
+                  </ul>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            cam_key = st.session_state.get("cam_key", 0)
+            cam = st.camera_input("Ambil foto", key=f"cam_input_{cam_key}")
+            if cam is not None:
+                data = cam.getvalue()
+                _show_quality(data, cam_key)
+                st.image(data, caption="Foto", width="stretch")
+                if st.button("Proses Scan", type="primary", key="btn_cam"):
+                    _process_batch([("camera.jpg", data)], tmpl, full_viz)
+
+    with right:
+        st.subheader("Hasil pemrosesan")
+        outputs = st.session_state.get("last_scan_outputs", [])
+        if not outputs:
+            st.info("Belum ada hasil. Unggah gambar atau ambil foto, lalu klik Proses Scan.")
+        else:
+            _render_results(outputs, tmpl)
+
+
 def _process_batch(file_items, tmpl, full_viz: bool):
     if not file_items:
-        st.warning("Harap pilih gambar terlebih dahulu."); return
+        st.warning("Pilih gambar terlebih dahulu.")
+        return
     results = st.session_state.get("grading_results", [])
-    outputs=[]; prog=st.progress(0); status=st.empty(); ok=fail=review=0
-    for i,(name,data) in enumerate(file_items):
-        status.write(f"Memproses {i+1}/{len(file_items)}: **{name}**")
+    outputs = []
+    prog = st.progress(0)
+    status = st.empty()
+    ok = fail = review = 0
+    for i, (name, data) in enumerate(file_items):
+        status.write(f"Memproses {i + 1}/{len(file_items)}: **{name}**")
         try:
-            out=_run_one(data,name,tmpl,full_viz)
-            s=out["summary"]; outputs.append(out); results.append(s)
-            try: storage.save_scan_image(data,name)
-            except Exception: pass
-            if s.get("processing_status")=="success":
-                ok+=1
-                if s.get("uncertain",0)>0 or s.get("multiple",0)>0: review+=1
-            else: fail+=1
-        except Exception as e:
-            fail+=1; s=_fail_summary(tmpl.title,name,str(e)); results.append(s)
-            outputs.append({"summary":s,"annotated_png":None,"viz":{}})
-        prog.progress((i+1)/len(file_items))
+            out = _run_one(data, name, tmpl, full_viz)
+            summary = out["summary"]
+            outputs.append(out)
+            results.append(summary)
+            try:
+                storage.save_scan_image(data, name)
+            except Exception:
+                pass
+            if summary.get("processing_status") == "success":
+                ok += 1
+                if summary.get("uncertain", 0) or summary.get("multiple", 0):
+                    review += 1
+            else:
+                fail += 1
+        except Exception as exc:
+            fail += 1
+            summary = _fail_summary(tmpl.title, name, str(exc))
+            results.append(summary)
+            outputs.append({"summary": summary, "annotated_png": None, "viz": {}})
+        prog.progress((i + 1) / len(file_items))
     status.empty()
-    st.session_state["grading_results"]=results; st.session_state["last_scan_outputs"]=outputs
-    st.info(f"Selesai. Berhasil: {ok} · Gagal: {fail} · Perlu tinjau: {review}")
-    if ok and st.button("Lihat Hasil Lengkap", type="primary", key="goto_batch"):
-        shell.go("results")
+    st.session_state["grading_results"] = results
+    st.session_state["last_scan_outputs"] = outputs
+    st.session_state["last_grading_template"] = tmpl.title
+    st.success(f"Selesai. Berhasil: {ok} · Gagal: {fail} · Perlu tinjau: {review}")
 
 
 def _run_one(img_bytes: bytes, filename: str, tmpl, full_viz: bool) -> dict:
     pipeline = OMRPipeline(tmpl, fill_threshold=None)
     result = pipeline.process(img_bytes, full_visualization=full_viz)
     if not (result.success and result.grading_result):
-        s=_fail_summary(tmpl.title, filename, result.error_message or "Pemrosesan gagal.")
-        s["warnings"]=result.warnings; s["stage_reached"]=result.stage_reached
-        return {"summary":s,"annotated_png":None,"viz":{}}
-    gr=result.grading_result
-    ann_png = visualizer.image_to_bytes(result.annotated,"PNG") if result.annotated is not None else None
-    s={
-        "nim":gr.nim,"exam_title":gr.exam_title,"total_questions":gr.total_questions,
-        "correct":gr.correct,"incorrect":gr.incorrect,"blank":gr.blank,"multiple":gr.multiple,"uncertain":gr.uncertain,
-        "score":gr.score,"percentage":gr.percentage,"processing_status":"success",
-        "source_file":filename,"timestamp":datetime.now().isoformat(),"warnings":result.warnings,
-        "question_results":[{"question_num":qr.question_num,"correct_answer":qr.correct_answer,"student_answer":qr.student_answer,
-            "is_correct":qr.is_correct,"status":qr.status,"confidence":qr.confidence,
-            "manually_corrected":qr.manually_corrected,"original_answer":qr.original_answer} for qr in gr.question_results],
+        summary = _fail_summary(tmpl.title, filename, result.error_message or "Pemrosesan gagal.")
+        summary["warnings"] = result.warnings
+        summary["stage_reached"] = result.stage_reached
+        return {"summary": summary, "annotated_png": None, "viz": {}}
+    gr = result.grading_result
+    ann_png = visualizer.image_to_bytes(result.annotated, "PNG") if result.annotated is not None else None
+    summary = {
+        "nim": gr.nim, "exam_title": gr.exam_title, "total_questions": gr.total_questions,
+        "correct": gr.correct, "incorrect": gr.incorrect, "blank": gr.blank,
+        "multiple": gr.multiple, "uncertain": gr.uncertain,
+        "score": gr.score, "percentage": gr.percentage, "processing_status": "success",
+        "source_file": filename, "timestamp": datetime.now().isoformat(), "warnings": result.warnings,
+        "question_results": [{
+            "question_num": qr.question_num, "correct_answer": qr.correct_answer,
+            "student_answer": qr.student_answer, "is_correct": qr.is_correct,
+            "status": qr.status, "confidence": qr.confidence,
+            "manually_corrected": qr.manually_corrected, "original_answer": qr.original_answer,
+        } for qr in gr.question_results],
     }
-    if ann_png: s["annotated_image_bytes"]=ann_png
-    viz={}
+    if ann_png:
+        summary["annotated_image_bytes"] = ann_png
+    viz = {}
     if full_viz:
         warped_show = result.warped_color if result.warped_color is not None else result.warped
-        for name,im in [("Original",result.original),("Grayscale",result.gray),("Blur",result.blurred),("Edges",result.edges),
-                        ("Contours",result.contours_img),("Paper Detected",result.paper_detected_img),("Warped",warped_show),
-                        ("Threshold",result.threshold_img),("Bubble Grid",result.bubble_grid_img),("Annotated",result.annotated)]:
+        for name, im in [
+            ("Original", result.original), ("Grayscale", result.gray), ("Blur", result.blurred),
+            ("Edges", result.edges), ("Contours", result.contours_img),
+            ("Paper Detected", result.paper_detected_img), ("Warped", warped_show),
+            ("Threshold", result.threshold_img), ("Bubble Grid", result.bubble_grid_img),
+            ("Annotated", result.annotated),
+        ]:
             if im is not None:
-                try: viz[name]=visualizer.image_to_bytes(im,"PNG")
-                except Exception: pass
-        s["viz_stages"]=viz
-    return {"summary":s,"annotated_png":ann_png,"viz":viz}
+                try:
+                    viz[name] = visualizer.image_to_bytes(im, "PNG")
+                except Exception:
+                    pass
+        summary["viz_stages"] = viz
+    return {"summary": summary, "annotated_png": ann_png, "viz": viz}
 
 
 def _fail_summary(title, filename, msg):
-    return {"nim":"—","exam_title":title,"source_file":filename,"processing_status":"failed","error_message":msg,
-            "timestamp":datetime.now().isoformat(),"correct":0,"incorrect":0,"blank":0,"multiple":0,"uncertain":0,
-            "score":0,"percentage":0,"total_questions":0,"question_results":[],"warnings":[]}
+    return {
+        "nim": "—", "exam_title": title, "source_file": filename,
+        "processing_status": "failed", "error_message": msg,
+        "timestamp": datetime.now().isoformat(), "correct": 0, "incorrect": 0,
+        "blank": 0, "multiple": 0, "uncertain": 0, "score": 0,
+        "percentage": 0, "total_questions": 0, "question_results": [], "warnings": [],
+    }
 
 
-def _render_one(out, compact=False):
-    s=out.get("summary",{}); fn=s.get("source_file","—"); ok=s.get("processing_status")=="success"
-    with st.expander(f"{'OK' if ok else 'GAGAL'} — {fn} — NIM {s.get('nim','—')}", expanded=not compact and ok):
-        if not ok:
-            st.error(s.get("error_message","Gagal.")); 
-            if s.get("stage_reached"): st.caption(f"Tahap: {s['stage_reached']}")
-            for w in s.get("warnings",[]): st.warning(str(w))
-            return
-        c1,c2,c3,c4,c5=st.columns(5)
-        c1.metric("Benar",s.get("correct",0)); c2.metric("Salah",s.get("incorrect",0)); c3.metric("Kosong",s.get("blank",0))
-        c4.metric("Ganda/Ragu",s.get("multiple",0)+s.get("uncertain",0)); c5.metric("Nilai",f"{s.get('percentage',0):.1f}%")
-        for w in s.get("warnings",[]): st.warning(str(w))
-        if s.get("uncertain",0)>0 or s.get("multiple",0)>0:
-            st.info("Jawaban ganda/ragu tidak ditebak — koreksi manual di Hasil & Laporan.")
-        ann=out.get("annotated_png") or s.get("annotated_image_bytes")
+def _render_results(outputs, tmpl):
+    names = [f"{i + 1}. {out['summary'].get('source_file', '—')}" for i, out in enumerate(outputs)]
+    picked = st.selectbox("Lembar", names, index=len(names) - 1)
+    out = outputs[int(picked.split(".")[0]) - 1]
+    s = out.get("summary", {})
+
+    if s.get("processing_status") != "success":
+        st.error(_friendly_error(s.get("error_message", "")))
+        with st.expander("Detail teknis"):
+            st.caption(f"Tahap: {s.get('stage_reached', '—')}")
+            st.code(s.get("error_message", "—"))
+        for w in s.get("warnings", []):
+            st.warning(str(w))
+        return
+
+    tab_sum, tab_stage, tab_review = st.tabs(["Ringkasan", "Tahap PCD", "Review jawaban"])
+
+    with tab_sum:
+        st.markdown(f'<div class="omr-nim">NIM {str(s.get("nim", "—"))}</div>', unsafe_allow_html=True)
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Benar", s.get("correct", 0))
+        c2.metric("Salah", s.get("incorrect", 0))
+        c3.metric("Kosong", s.get("blank", 0))
+        c4, c5 = st.columns(2)
+        c4.metric("Ganda/Ragu", int(s.get("multiple", 0)) + int(s.get("uncertain", 0)))
+        c5.metric("Nilai", f"{float(s.get('percentage', 0)):.1f}%")
+        for w in s.get("warnings", []):
+            st.warning(str(w))
+        ann = out.get("annotated_png") or s.get("annotated_image_bytes")
         if ann:
-            st.image(ann, caption="Teranotasi", width="stretch")
-            st.download_button("Download anotasi", ann, file_name=f"annotated_{s.get('nim','x')}.png", mime="image/png", key=f"dl_{fn}_{s.get('timestamp','')}_{compact}")
-        viz=out.get("viz") or s.get("viz_stages") or {}
-        if viz:
-            with st.expander("Visualisasi tahap pemrosesan"):
-                cols=st.columns(2)
-                for i,(name,b) in enumerate(viz.items()): cols[i%2].image(b, caption=name, width="stretch")
+            st.image(ann, caption="Lembar teranotasi", width="stretch")
+            st.markdown(
+                '<div class="omr-legend">'
+                '<span><i class="omr-dot omr-dot-green"></i>Terisi/benar</span>'
+                '<span><i class="omr-dot omr-dot-red"></i>Ganda/salah</span>'
+                '<span><i class="omr-dot omr-dot-yellow"></i>Kosong</span>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            st.download_button(
+                "Download anotasi", ann, file_name=f"annotated_{s.get('nim', 'x')}.png",
+                mime="image/png", key=f"dl_{s.get('timestamp', '')}",
+            )
+
+    with tab_stage:
+        viz = out.get("viz") or s.get("viz_stages") or {}
+        if not viz:
+            st.info("Aktifkan **Visualisasi Lengkap** untuk melihat tahap pemrosesan.")
+        for title, keys in STAGE_GROUPS:
+            images = [(k, viz[k]) for k in keys if k in viz]
+            if not images:
+                continue
+            with st.expander(title, expanded=False):
+                cols = st.columns(2)
+                for i, (name, blob) in enumerate(images):
+                    cols[i % 2].image(blob, caption=name, width="stretch")
+
+    with tab_review:
+        qres = s.get("question_results", [])
+        targets = [q for q in qres if q.get("status") in ("multiple", "uncertain", "blank")]
+        if not targets:
+            st.success("Semua jawaban terbaca tanpa perlu tinjauan.")
+        else:
+            st.write(f"{len(targets)} soal perlu perhatian.")
+            labels = tmpl.option_labels if hasattr(tmpl, "option_labels") else ["A", "B", "C", "D", "E"]
+            corr = st.session_state.setdefault(f"scan_corr_{s.get('timestamp', '')}", {})
+            for q in targets:
+                qn = q["question_num"]
+                choices = ["(Kosong)"] + list(labels)
+                cur = corr.get(str(qn), q.get("student_answer"))
+                idx = choices.index(cur) if cur in choices else 0
+                sel = st.selectbox(
+                    f"Soal {qn} · kunci {q.get('correct_answer')} · status {q.get('status')}",
+                    choices, index=idx, key=f"scan_cs_{s.get('timestamp', '')}_{qn}",
+                )
+                corr[str(qn)] = None if sel == "(Kosong)" else sel
+            if st.button("Terapkan koreksi", type="primary", key=f"scan_apply_{s.get('timestamp', '')}"):
+                try:
+                    from pages.results import _apply
+                    _apply(s, corr)
+                    st.success("Koreksi diterapkan dan nilai dihitung ulang.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Gagal menerapkan koreksi: {exc}")
+            if st.button("Buka Hasil & Laporan", key="scan_goto_results"):
+                shell.go("results")
+
 
 if __name__ == "__main__":
-    shell.run_page("scanner", show)
+    shell.run_page("scanner", show, show_sidebar_status=False)
