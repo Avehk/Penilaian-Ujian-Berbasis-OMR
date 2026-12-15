@@ -65,10 +65,10 @@ project/
 
 ## Persyaratan
 
-- Python 3.9+ (disarankan 3.10/3.11)
+- Python 3.12 (`runtime.txt` mengunci versi ini untuk Streamlit Cloud)
 - Dependensi ada di `requirements.txt`:
-  - `streamlit`, `opencv-python-headless`, `numpy`, `Pillow`, `reportlab`, `pandas`, `matplotlib`
-  - `streamlit-webrtc`, `av` (opsional, untuk komponen kamera tambahan; aplikasi juga mendukung `st.camera_input` bawaan)
+  - `streamlit`, `opencv-python-headless`, `numpy`, `Pillow`, `reportlab`, `pandas`, `matplotlib`, `python-docx`, `pymupdf`
+  - Kamera memakai `st.camera_input` bawaan Streamlit — tidak memerlukan `streamlit-webrtc` atau `av`.
 
 ---
 
@@ -82,7 +82,26 @@ python -m streamlit run app.py
 (`streamlit run app.py` juga berfungsi jika perintah `streamlit` ada di PATH.)
 Setelah berjalan, buka URL yang ditampilkan Streamlit (biasanya `http://localhost:8501`). Karena `headless = true`, browser tidak dibuka otomatis — buka URL tersebut manual.
 
-> Navigasi memakai **`st.navigation` / `st.Page` di sidebar** dengan ikon Material (tanpa emoji). Seluruh CSS ada di `ui/theme.py`; `modules/ui.py` hanya helper tampilan. `modules/shell.py` dipakai bersama oleh `app.py` dan semua halaman. Status template aktif hanya tampil satu kali per halaman.
+> Navigasi memakai **`st.navigation` / `st.Page` di sidebar** dengan ikon Material (tanpa emoji). Seluruh CSS ada di `ui/theme.py`; `modules/ui.py` hanya helper tampilan. `modules/shell.py` dipakai bersama oleh `app.py` dan semua halaman. Status template aktif hanya tampil satu kali per halaman; di halaman Scan & Grading template bisa diganti langsung dari panel konteks.
+
+---
+
+## Deploy ke Streamlit Community Cloud
+
+1. Push repository ke GitHub (branch `main`).
+2. Buka **https://share.streamlit.io** dan login dengan GitHub.
+3. Klik **New app**, lalu pilih:
+   - Repository: `Avehk/Penilaian-Ujian-Berbasis-OMR`
+   - Branch: `main`
+   - Main file path: `app.py`
+4. Di **Advanced settings**, pilih Python **3.12** (sudah dikunci lewat `runtime.txt`). Tidak perlu menambah secrets.
+5. Klik **Deploy**. Streamlit akan menginstal `requirements.txt` dan menjalankan `streamlit run app.py`.
+6. Setiap push berikutnya ke `main` akan melakukan *redeploy* otomatis.
+
+Catatan saat di Cloud:
+- Folder `data/` bersifat **sementara** — ekspor CSV/JSON/PDF sebelum keluar.
+- Kamera memerlukan HTTPS; Streamlit Cloud sudah menyediakannya, tetapi browser tetap meminta izin akses kamera.
+- Jika instalasi gagal pada paket berpin, sesuaikan versi di `requirements.txt` dengan Python 3.12.
 
 ### Catatan Kamera
 - Fitur kamera menggunakan input kamera browser. Browser akan meminta **izin akses kamera**.
@@ -101,7 +120,7 @@ Setelah berjalan, buka URL yang ditampilkan Streamlit (biasanya `http://localhos
 2. **Template Builder** → isi judul, jumlah soal, opsi, dan **satu kunci jawaban per soal** → simpan/export JSON.
 3. **Generator Lembar Jawaban** → download PDF A4 → cetak.
 4. Peserta mengisi NIM (4 digit, opsi 0–9 per digit, leading zero dipertahankan) dan jawaban (1 pilihan per soal).
-5. **Auto Grading / Scanner** → pilih template → upload/capture → proses → tinjau jawaban tidak pasti bila ada.
+5. **Scan & Grading** → periksa/ganti template di panel konteks → upload/capture → klik **Proses Scan** → tinjau jawaban ganda/ragu.
 6. **Hasil & Laporan** → lihat detail → ekspor CSV/JSON/PDF/gambar teranotasi.
 
 ---
@@ -120,11 +139,11 @@ Akurasi OMR sangat dipengaruhi kualitas cetak/foto (pencahayaan, fokus, sudut, r
 - Pastikan 4 marker sudut terlihat jelas.
 - Gunakan foto tegak lurus, terang, dan tajam (hindari blur/bayangan).
 - Isi bulatan penuh dan gelap; hapus bersih jika mengganti jawaban.
-- Sesuaikan **Threshold Isian Bulatan** di halaman **Pengaturan**.
+- Deteksi isian berjalan otomatis (tanpa threshold manual); atur poin penilaian di halaman **Pengaturan** bila perlu.
 
 Jawaban **ganda / tidak pasti** tidak ditebak otomatis — akan ditandai untuk ditinjau manual.
 
 ---
 
 ## Referensi
-Folder `Ref 1.pdf` dan `ref 2.pdf` disertakan di proyek sebagai bahan referensi (tidak dibaca otomatis oleh aplikasi). 
+Materi pendukung (laporan, referensi, dan aset eksperimen) tidak disertakan dalam repository ini agar tetap ringan. Aplikasi tidak membaca file tersebut saat berjalan. 
