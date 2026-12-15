@@ -175,6 +175,83 @@ class OMRPipeline:
                 best_score, best_M, best_shift = score, M, shift
         return best_M, best_shift
 
+    def _nim_score_for_warp(self, warped: np.ndarray, layout, w: int, h: int) -> float:
+        """Higher when NIM digits are read cleanly; used to rank detections."""
+        PDF_W, PDF_H = 595.27, 841.89
+        sx, sy = w / PDF_W, h / PDF_H
+        nim_r = max(4, int(round(float(getattr(layout, "nim_bubble_radius", 7.5)) * sx)))
+        nim_centers = [
+            [(int(px * sx), int((PDF_H - py) * sy))
+             for px, py in layout.nim_bubble_coords.get(d, [])]
+            for d in range(4)
+        ]
+        try:
+            analysis = self._enhance_warped_gray(warped)
+            reading = self.nim_reader.read_nim(analysis, nim_centers, radius=nim_r)
+            valid = sum(1 for d in reading.digits if d.status == "valid")
+            return valid * 10.0 + float(reading.confidence)
+        except Exception:
+            return 0.0
+
+    def _pick_detection(self, prep, layout, w: int, h: int):
+        """Choose detection + mapping with the most readable NIM."""
+        detector = self.paper_detector
+        candidates = []
+        detectors = (
+            detector.detect,
+            detector._detect_via_registration_markers,
+            detector._detect_via_largest_contour,
+            detector._detect_via_largest_contour_relaxed,
+        )
+        for fn in detectors:
+            try:
+                res = fn(prep)
+            except Exception:
+                continue
+            if res.success and res.corners is not None:
+                candidates.append((prep, res))
+        for k in (3, 1, 2):
+            alt = self._rotated_prep(prep, k)
+            try:
+                res = detector.detect(alt)
+            except Exception:
+                continue
+            if res.success and res.corners is not None:
+                candidates.append((alt, res))
+
+        dst = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
+        best = None
+        best_score = -1.0
+        for cand_prep, cand_det in candidates:
+            warp_src = getattr(cand_prep, "enhanced_gray", None)
+            if warp_src is None:
+                warp_src = cand_prep.gray
+            qarea = abs(float(cv2.contourArea(np.asarray(cand_det.corners, dtype=np.float32))))
+            area_bonus = min(1.0, qarea / float(w * h)) * 0.2
+            for shift in range(4):
+                src = np.roll(cand_det.corners, shift, axis=0).astype(np.float32)
+                if getattr(cand_det, "method", "") == "registration_markers":
+                    M = self._calibrate_from_markers(src, layout)
+                else:
+                    try:
+                        M = cv2.getPerspectiveTransform(src, dst)
+                    except Exception:
+                        M = None
+                if M is None:
+                    continue
+                warped = self._apply_M(warp_src, M, w, h)
+                if warped is None:
+                    continue
+                score = (
+                    self._nim_score_for_warp(warped, layout, w, h)
+                    + float(getattr(cand_det, "confidence", 0.0)) * 0.5
+                    + area_bonus
+                )
+                if score > best_score:
+                    best_score = score
+                    best = (cand_prep, cand_det, M, shift)
+        return best
+
     def _apply_M(self, img: np.ndarray, M: np.ndarray, w: int, h: int):
         try:
             return cv2.warpPerspective(img, M, (w, h))
@@ -243,72 +320,49 @@ class OMRPipeline:
                 except Exception as e:
                     result.warnings.append(f"Viz contours: {e}")
 
-            # Detect
-            result.stage_reached = 'paper_detection'
-            rotated_used = False
-            detection = self.paper_detector.detect(prep)
-            if not detection.success or detection.corners is None:
-                result.warnings.append(f"Deteksi awal: {detection.error_message or 'marker tidak ditemukan'}")
-                recovered = False
-                # Phone EXIF orientation 6 needs a 270 CCW (= 90 CW) correction,
-                # so try that rotation first, then the other two.
-                for k, degrees in ((3, 270), (1, 90), (2, 180)):
-                    alt = self._rotated_prep(prep, k)
-                    alt_detection = self.paper_detector.detect(alt)
-                    if alt_detection.success and alt_detection.corners is not None:
-                        prep = alt
-                        detection = alt_detection
-                        recovered = True
-                        rotated_used = True
-                        result.warnings.append(f"Rotasi otomatis {degrees}° diterapkan.")
-                        break
-                if not recovered:
-                    result.error_message = (
-                        "Marker sudut tidak terdeteksi setelah beberapa percobaan. "
-                        "Coba foto lebih tegak, terang, dan pastikan keempat marker terlihat."
-                    )
-                    return result
-            if rotated_used:
-                result.original = prep.original
-                result.gray = prep.gray
-                result.blurred = prep.blurred
-                result.edges = prep.edges
-                if full_visualization:
-                    try:
-                        contours, _ = cv2.findContours(prep.edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-                        result.contours_img = self.visualizer.draw_contours_debug(prep.original, contours)
-                    except Exception as e:
-                        result.warnings.append(f"Viz contours: {e}")
-            if full_visualization:
-                try:
-                    result.paper_detected_img = self.visualizer.draw_paper_corners(prep.original, detection.corners)
-                except Exception as e:
-                    result.warnings.append(f"Viz marker: {e}")
-
-            # Layout (needed for calibration)
+            # Layout (needed for calibration and candidate scoring)
             from modules.pdf_generator import PDFGenerator
             layout = PDFGenerator().get_layout_config(self.template)
             from modules.perspective_correction import PerspectiveCorrector
             TW, TH = PerspectiveCorrector.TARGET_WIDTH, PerspectiveCorrector.TARGET_HEIGHT
 
-            # Warp - prefer marker-calibrated mapping if available
+            # Detect: evaluate several candidates and keep the one whose NIM reads best.
+            result.stage_reached = 'paper_detection'
+            chosen = self._pick_detection(prep, layout, TW, TH)
+            if chosen is None:
+                result.error_message = (
+                    "Marker sudut tidak terdeteksi setelah beberapa percobaan. "
+                    "Coba foto lebih tegak, terang, dan pastikan keempat marker terlihat."
+                )
+                return result
+            prep, detection, M, shift = chosen
+            if shift:
+                result.warnings.append(f"Orientasi halaman dikoreksi otomatis ({shift * 90}°).")
+            result.original = prep.original
+            result.gray = prep.gray
+            result.blurred = prep.blurred
+            result.edges = prep.edges
+            if full_visualization:
+                try:
+                    contours, _ = cv2.findContours(prep.edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+                    result.contours_img = self.visualizer.draw_contours_debug(prep.original, contours)
+                except Exception as e:
+                    result.warnings.append(f"Viz contours: {e}")
+                try:
+                    result.paper_detected_img = self.visualizer.draw_paper_corners(prep.original, detection.corners)
+                except Exception as e:
+                    result.warnings.append(f"Viz marker: {e}")
+
+            # Warp with the selected mapping
             result.stage_reached = 'perspective_correction'
             warp_src = getattr(prep, "enhanced_gray", None)
             if warp_src is None:
                 warp_src = prep.gray
-            M = self._calibrate_from_markers(detection.corners, layout) if getattr(detection, "method", "") == "registration_markers" else None
-            if M is not None:
-                best_M, shift = self._best_marker_mapping(detection.corners, layout, warp_src, TW, TH)
-                if best_M is not None:
-                    M = best_M
-                    if shift:
-                        result.warnings.append(f"Orientasi halaman dikoreksi otomatis ({shift * 90}°).")
             if M is not None:
                 warped = self._apply_M(warp_src, M, TW, TH)
                 warped_color = self._apply_M(prep.original, M, TW, TH)
                 out_size = (TW, TH)
                 if warped is None:
-                    # fallback to corrector
                     M = None
             if M is None:
                 warp_result = self.perspective_corrector.correct(warp_src, detection.corners)
