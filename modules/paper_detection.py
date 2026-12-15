@@ -32,15 +32,45 @@ class PaperDetector:
     def detect(self, preprocessed_result) -> DetectionResult:
         """Main detection pipeline. Returns DetectionResult."""
         try:
-            for fn in (self._detect_via_registration_markers, self._detect_via_largest_contour):
-                res = fn(preprocessed_result)
-                if res.success and res.corners is not None:
-                    # validate corners
-                    if self._valid_quad(res.corners, preprocessed_result.gray.shape):
-                        return res
+            shape = preprocessed_result.gray.shape
+            marker = self._detect_via_registration_markers(preprocessed_result)
+            contour = self._detect_via_largest_contour(preprocessed_result)
+
+            marker_ok = (
+                marker.success and marker.corners is not None
+                and self._valid_quad(marker.corners, shape, strict=True)
+            )
+            contour_ok = (
+                contour.success and contour.corners is not None
+                and self._valid_quad(contour.corners, shape, strict=True)
+            )
+
+            if marker_ok and contour_ok:
+                m_area = self._quad_area(marker.corners)
+                c_area = self._quad_area(contour.corners)
+                markers_consistent = self._markers_inside(marker.corners, marker.registration_markers)
+                # Only trust markers when they span a larger, A4-like quad than
+                # the contour. Otherwise the contour is the safer paper edge.
+                if m_area >= c_area * 1.1 and markers_consistent:
+                    return marker
+                return contour
+            if marker_ok:
+                return marker
+            if contour_ok:
+                return contour
+
+            # Extreme tilt may fail the strict A4 checks. Accept a looser
+            # marker/contour quad before falling back to the relaxed contour.
+            if marker.success and marker.corners is not None and self._valid_quad(marker.corners, shape):
+                marker.confidence = 0.6
+                return marker
+            if contour.success and contour.corners is not None and self._valid_quad(contour.corners, shape):
+                contour.confidence = 0.5
+                return contour
+
             # last resort: try with alternative threshold
             res = self._detect_via_largest_contour_relaxed(preprocessed_result)
-            if res.success:
+            if res.success and self._valid_quad(res.corners, shape):
                 return res
             return DetectionResult(
                 success=False,
@@ -119,6 +149,21 @@ class PaperDetector:
                     corners_found["br"].append(m)
 
             if not all(corners_found[k] for k in ("tl", "tr", "bl", "br")):
+                # Strong perspective can push two markers into the same image
+                # quadrant. Fall back to geometric ordering of the 4 best blobs.
+                if len(marker_candidates) >= 4:
+                    chosen = sorted(
+                        marker_candidates,
+                        key=lambda m: -float(m["area"]),
+                    )[:4]
+                    coords = np.array([[m["x"], m["y"]] for m in chosen], dtype=np.float32)
+                    corners = self._order_points(coords)
+                    if self._valid_quad(corners, g.shape):
+                        return DetectionResult(
+                            success=True, corners=corners,
+                            registration_markers=chosen,
+                            confidence=0.8, method="registration_markers",
+                        )
                 continue
 
             def best(lst, corner):
@@ -204,31 +249,75 @@ class PaperDetector:
                     return DetectionResult(success=True, corners=pts, confidence=0.45, method="min_area_rect")
         return DetectionResult(success=False, error_message="Gagal deteksi tepi lembar", method="relaxed")
 
-    def _valid_quad(self, pts: np.ndarray, shape) -> bool:
+    @staticmethod
+    def _quad_area(pts: np.ndarray) -> float:
+        return abs(float(cv2.contourArea(np.asarray(pts, dtype=np.float32))))
+
+    @staticmethod
+    def _aspect_score(pts: np.ndarray) -> float:
+        """Prefer A4-like quads (long/short side ~1.3-1.7)."""
+        pts = np.asarray(pts, dtype=np.float32).reshape(4, 2)
+        edges = [np.linalg.norm(pts[(i + 1) % 4] - pts[i]) for i in range(4)]
+        long_side, short_side = max(edges), max(min(edges), 1.0)
+        ratio = long_side / short_side
+        if 1.2 <= ratio <= 1.8:
+            return 1.0
+        if 1.0 <= ratio <= 2.2:
+            return 0.5
+        return 0.0
+
+    @staticmethod
+    def _markers_inside(quad: np.ndarray, markers: list) -> bool:
+        if not markers:
+            return False
+        poly = np.asarray(quad, dtype=np.float32).reshape(-1, 1, 2)
+        inside = 0
+        for m in markers:
+            x = m.get("x") if isinstance(m, dict) else None
+            y = m.get("y") if isinstance(m, dict) else None
+            if x is None or y is None:
+                continue
+            if cv2.pointPolygonTest(poly, (float(x), float(y)), False) >= -5:
+                inside += 1
+        return inside >= 3
+
+    def _valid_quad(self, pts: np.ndarray, shape, strict: bool = False) -> bool:
         try:
             if pts is None or len(pts) != 4:
                 return False
+            pts = np.asarray(pts, dtype=np.float32)
             h, w = shape[:2]
             xs, ys = pts[:, 0], pts[:, 1]
             if np.any(xs < -5) or np.any(ys < -5) or np.any(xs > w + 5) or np.any(ys > h + 5):
                 return False
-            area = abs(cv2.contourArea(pts.astype(np.float32)))
-            if area < (h * w * 0.10):
+            area = abs(cv2.contourArea(pts))
+            ratio = area / float(h * w)
+            if ratio < (0.15 if strict else 0.10) or ratio > 0.995:
                 return False
-            # check it's reasonably convex-ish by comparing to bounding rect
-            x, y, bw, bh = cv2.boundingRect(pts.astype(np.float32))
+            x, y, bw, bh = cv2.boundingRect(pts)
             if bw < 50 or bh < 50:
                 return False
+            if strict:
+                if not cv2.isContourConvex(pts.reshape(-1, 1, 2)):
+                    return False
+                box_ratio = bw / float(bh)
+                if not (0.35 <= box_ratio <= 3.0):
+                    return False
+                edges = [np.linalg.norm(pts[(i + 1) % 4] - pts[i]) for i in range(4)]
+                diag = np.linalg.norm(pts[2] - pts[0]) + 1e-6
+                if min(edges) < 0.06 * diag:
+                    return False
+                if self._aspect_score(pts) == 0.0:
+                    return False
             return True
         except Exception:
             return False
 
     def _order_points(self, pts: np.ndarray) -> np.ndarray:
-        rect = np.zeros((4, 2), dtype=np.float32)
-        s = pts.sum(axis=1)
-        rect[0] = pts[np.argmin(s)]   # tl
-        rect[2] = pts[np.argmax(s)]   # br
-        diff = np.diff(pts, axis=1)
-        rect[1] = pts[np.argmin(diff)]  # tr
-        rect[3] = pts[np.argmax(diff)]  # bl
-        return rect
+        """Order 4 points TL, TR, BR, BL using angle around centroid."""
+        pts = np.asarray(pts, dtype=np.float32).reshape(4, 2)
+        center = pts.mean(axis=0)
+        angles = np.arctan2(pts[:, 1] - center[1], pts[:, 0] - center[0])
+        pts = pts[np.argsort(angles)]
+        start = int(np.argmin(pts.sum(axis=1)))
+        return np.roll(pts, -start, axis=0).astype(np.float32)
