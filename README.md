@@ -82,7 +82,7 @@ python -m streamlit run app.py
 (`streamlit run app.py` juga berfungsi jika perintah `streamlit` ada di PATH.)
 Setelah berjalan, buka URL yang ditampilkan Streamlit (biasanya `http://localhost:8501`). Karena `headless = true`, browser tidak dibuka otomatis — buka URL tersebut manual.
 
-> Navigasi memakai **tab di header** (lihat `modules/ui.py`). Sidebar/dropdown "Pages" bawaan Streamlit disembunyikan lewat CSS. Folder `pages/` tetap diperlukan karena Streamlit memakainya untuk routing URL (`/dashboard`, `/scanner`, dst.). `modules/shell.py` dipakai bersama oleh `app.py` dan semua halaman supaya tampilannya konsisten.
+> Navigasi memakai **`st.navigation` / `st.Page` di sidebar** dengan ikon Material (tanpa emoji). Seluruh CSS ada di `ui/theme.py`; `modules/ui.py` hanya helper tampilan. `modules/shell.py` dipakai bersama oleh `app.py` dan semua halaman. Status template aktif hanya tampil satu kali per halaman.
 
 ### Catatan Kamera
 - Fitur kamera menggunakan input kamera browser. Browser akan meminta **izin akses kamera**.

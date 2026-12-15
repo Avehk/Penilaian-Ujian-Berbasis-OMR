@@ -1,86 +1,84 @@
-"""
-Dashboard page — main landing page of the OMR application.
-"""
+"""Dashboard: state-based entry point, one status source, one workflow."""
+from __future__ import annotations
+
 import streamlit as st
-from modules.storage import StorageManager
+
 from modules import shell
+from modules.storage import StorageManager
+
+STEPS = ("Template", "Cetak", "Scan", "Review")
 
 
-def show():
-    st.write(
-        "Buat lembar jawaban pilihan ganda (PDF A4) dan nilai otomatis hasil scan menggunakan OMR (OpenCV)."
-    )
+def _stepper(current: int) -> None:
+    items = []
+    for i, name in enumerate(STEPS, start=1):
+        cls = "omr-step omr-step-current" if i == current else "omr-step"
+        items.append(f'<div class="{cls}">{i}. {name}</div>')
+    st.markdown('<div class="omr-stepper">' + "".join(items) + "</div>", unsafe_allow_html=True)
 
-    # Status row
+
+def _load_default() -> None:
+    try:
+        from modules.template_builder import TemplateBuilder
+
+        builder = TemplateBuilder()
+        tmpl = builder.get_default_template()
+        builder.export_to_json(tmpl)
+        shell.activate_template(tmpl)
+        st.rerun()
+    except Exception as exc:
+        st.error(f"Gagal memuat template: {exc}")
+
+
+def _persisted_count() -> int:
+    try:
+        return int(StorageManager().get_session_summary()["total_processed"])
+    except Exception:
+        return 0
+
+
+def show() -> None:
     tmpl = st.session_state.get("current_template")
     results = st.session_state.get("grading_results", [])
-    s1, s2, s3, s4 = st.columns(4)
-    s1.metric("Template aktif", "Ada" if tmpl else "Belum ada")
-    s2.metric("Jumlah soal", (tmpl or {}).get("num_questions", 0) if isinstance(tmpl, dict) else 0)
-    s3.metric("Diproses (sesi)", len(results))
-    try:
-        persisted = StorageManager().get_session_summary()["total_processed"]
-    except Exception:
-        persisted = 0
-    s4.metric("Tersimpan (lokal)", persisted)
 
-    st.divider()
+    if not tmpl:
+        with st.container(border=True):
+            st.header("Mulai dengan membuat template")
+            st.write("Tentukan judul ujian, jumlah soal, opsi, dan kunci jawaban sebelum mencetak lembar jawaban.")
+            st.markdown('<div class="omr-actions">', unsafe_allow_html=True)
+            if st.button("Buka Template Builder", type="primary"):
+                shell.go("templates")
+            if st.button("Muat Template Default"):
+                _load_default()
+            st.markdown("</div>", unsafe_allow_html=True)
+        _stepper(1)
+        return
 
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        st.markdown("#### 1) Template")
-        st.caption("Atur judul, jumlah soal, opsi, dan kunci jawaban. Import/export JSON.")
-        if st.button("Buka Template Builder", width="stretch", type="primary"):
-            shell.go("templates")
-    with c2:
-        st.markdown("#### 2) Lembar Jawaban (PDF)")
-        st.caption("Generate PDF A4 dengan marker registrasi, NIM 4 digit, dan bulatan jawaban.")
-        if st.button("Generate Lembar Jawaban", width="stretch"):
-            shell.go("answer_sheet")
-    with c3:
-        st.markdown("#### 3) Scan & Nilai")
-        st.caption("Upload foto/scan, deteksi, koreksi perspektif, baca jawaban, dan grading.")
-        if st.button("Mulai Auto Grading", width="stretch"):
-            shell.go("scanner")
+    title = tmpl.get("title", "—") if isinstance(tmpl, dict) else "—"
+    nq = int(tmpl.get("num_questions", 0)) if isinstance(tmpl, dict) else 0
+    has_pdf = bool(st.session_state.get("last_pdf_bytes"))
+    outputs = st.session_state.get("last_scan_outputs", [])
 
-    st.divider()
-    g1, g2 = st.columns([2, 1])
-    with g1:
-        st.markdown("#### Alur kerja")
-        st.markdown(
-            """
-1. Buat/aktifkan **template** dan isi kunci jawaban (1 jawaban benar per soal).
-2. **Generate PDF** lembar jawaban lalu cetak.
-3. Peserta mengisi **NIM (4 digit)** dan bulatan jawaban (1 pilihan per soal).
-4. **Upload/capture** lembar jawaban di halaman Scanner → proses OMR.
-5. Tinjau jawaban *ganda/tidak pasti* (manual review) bila ada, lalu **ekspor** hasil/laporan.
-"""
-        )
-    with g2:
-        st.markdown("#### Status cepat")
-        if tmpl:
-            st.success(f"Template: **{tmpl.get('title','—')}**")
-            if st.button("Lihat Hasil & Laporan", width="stretch"):
-                shell.go("results")
-        else:
-            st.warning("Belum ada template aktif.")
-            if st.button("Muat Template Default", width="stretch"):
-                try:
-                    from modules.template_builder import TemplateBuilder
-                    b = TemplateBuilder()
-                    t = b.get_default_template()
-                    b.export_to_json(t)
-                    st.session_state["current_template"] = {
-                        "id": t.id, "title": t.title, "num_questions": t.num_questions,
-                        "num_options": t.num_options, "option_labels": t.option_labels,
-                        "answer_key": t.answer_key, "instructions": t.instructions,
-                        "created_at": t.created_at, "schema_version": t.schema_version,
-                    }
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"Gagal: {e}")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Template", title)
+    m2.metric("Jumlah soal", nq)
+    m3.metric("Diproses sesi ini", len(results))
+    m4.metric("Tersimpan", _persisted_count())
 
-    st.caption("Catatan: di Streamlit Cloud penyimpanan bersifat sementara — ekspor data penting (JSON/CSV/PDF).")
+    if results:
+        step, key, action, hint = 4, "results", "Buka Hasil & Laporan", "Tinjau jawaban ganda/ragu dan ekspor laporan."
+    elif outputs or has_pdf:
+        step, key, action, hint = 3, "scanner", "Proses Scan", "Pindai lembar jawaban yang sudah dicetak."
+    else:
+        step, key, action, hint = 2, "answer_sheet", "Generate PDF", "Cetak lembar jawaban dari template ini."
+
+    with st.container(border=True):
+        st.header("Langkah berikutnya")
+        st.write(hint)
+        if st.button(action, type="primary"):
+            shell.go(key)
+    _stepper(step)
+
 
 if __name__ == "__main__":
     shell.run_page("dashboard", show)

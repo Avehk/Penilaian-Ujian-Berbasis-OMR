@@ -6,20 +6,22 @@ import cv2
 import numpy as np
 from typing import Dict, List, Tuple
 
-COLOR_CORRECT = (60, 170, 60)      # Green (BGR)
-COLOR_INCORRECT = (50, 50, 220)    # Red
-COLOR_UNCERTAIN = (0, 200, 230)    # Yellow
-COLOR_BLANK = (150, 150, 150)      # Gray
-COLOR_MULTIPLE = (0, 140, 255)     # Orange
+# BGR colors. Overlay legend: green = filled, red = multiple/incorrect,
+# yellow = blank, orange = uncertain.
+COLOR_CORRECT = (60, 170, 60)      # Green - filled / correct
+COLOR_INCORRECT = (50, 50, 220)    # Red - incorrect
+COLOR_UNCERTAIN = (0, 140, 255)    # Orange - uncertain
+COLOR_BLANK = (0, 200, 230)        # Yellow - blank
+COLOR_MULTIPLE = (50, 50, 220)     # Red - multiple
 COLOR_MARKER = (255, 120, 0)       # Blue-ish
 COLOR_GUIDE = (210, 210, 210)      # Light gray
 
 LEGEND = [
-    (COLOR_CORRECT, "Benar"),
+    (COLOR_CORRECT, "Terisi/Benar"),
     (COLOR_INCORRECT, "Salah"),
-    (COLOR_UNCERTAIN, "Tidak pasti"),
-    (COLOR_BLANK, "Kosong"),
     (COLOR_MULTIPLE, "Ganda"),
+    (COLOR_UNCERTAIN, "Ragu"),
+    (COLOR_BLANK, "Kosong"),
 ]
 
 

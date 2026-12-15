@@ -13,13 +13,8 @@ storage = StorageManager()
 
 
 def show():
+    st.header("Riwayat")
     st.caption("Daftar hasil penilaian yang tersimpan secara lokal.")
-
-    st.info(
-        "⚠️ **Catatan penyimpanan:** Riwayat di bawah ini hanya tersedia selama "
-        "penyimpanan lokal aktif. Saat di-deploy ke Streamlit Cloud, file bersifat sementara "
-        "dan dapat hilang setelah sesi berakhir. Selalu ekspor data penting sebelum meninggalkan aplikasi."
-    )
 
     results = storage.load_all_results()
 
@@ -28,7 +23,7 @@ def show():
             "Belum ada riwayat pemrosesan tersimpan.\n\n"
             "Hasil akan muncul di sini setelah lembar jawaban berhasil diproses."
         )
-        if st.button("📸 Ke Scanner", type="primary"):
+        if st.button("Ke Scanner", type="primary"):
             shell.go("scanner")
         return
 
@@ -67,7 +62,7 @@ def show():
         st.warning("Anda yakin ingin menghapus semua riwayat? Tindakan ini tidak dapat dibatalkan.")
         col_yes, col_no = st.columns(2)
         with col_yes:
-            if st.button("✅ Ya, Hapus Semua", type="primary"):
+            if st.button("Ya, Hapus Semua", type="primary"):
                 for r in results:
                     fp = r.get("_filepath")
                     if fp:
@@ -81,14 +76,14 @@ def show():
                 st.success("Semua riwayat dihapus.")
                 st.rerun()
         with col_no:
-            if st.button("❌ Batal"):
+            if st.button("Batal"):
                 st.session_state["confirm_clear_hist"] = False
                 st.rerun()
 
     st.divider()
 
     # --- Table ---
-    st.subheader("📋 Daftar Riwayat")
+    st.subheader("Daftar Riwayat")
     df_rows = []
     for r in results:
         ts = r.get("timestamp") or r.get("created_at", "—")
@@ -114,15 +109,15 @@ def show():
     st.divider()
 
     # --- Individual entries ---
-    st.subheader("🔍 Detail Per Entri")
+    st.subheader("Detail Per Entri")
     for i, r in enumerate(results):
         nim = r.get("nim", "—")
         pct = r.get("percentage", 0)
         status = r.get("processing_status", "—")
-        icon = "✅" if status == "success" else "❌"
+        label_status = "Berhasil" if status == "success" else "Gagal"
 
         with st.expander(
-            f"{icon} NIM: **{nim}**  |  {pct:.1f}%  |  {r.get('exam_title', '—')}"
+            f"{label_status} · NIM: **{nim}**  |  {pct:.1f}%  |  {r.get('exam_title', '—')}"
         ):
             if status != "success":
                 st.error(r.get("error_message", "Gagal diproses."))

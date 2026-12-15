@@ -1,9 +1,16 @@
 [theme]
-primaryColor = "#667eea"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f4f6fb"
-textColor = "#1f2937"
-font = "sans serif"
+base = "light"
+primaryColor = "#1E40AF"
+backgroundColor = "#F7F8FA"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#111827"
+font = "Inter, IBM Plex Sans, sans-serif"
+codeFont = "IBM Plex Mono, JetBrains Mono, monospace"
+baseFontSize = 18
+redColor = "#B91C1C"
+orangeColor = "#B45309"
+yellowColor = "#B45309"
+greenColor = "#15803D"
 
 [server]
 headless = true
