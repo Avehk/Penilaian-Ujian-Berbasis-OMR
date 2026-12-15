@@ -59,6 +59,29 @@ class OMRPipeline:
         self.grader = Grader()
         self.visualizer = Visualizer()
 
+    @staticmethod
+    def _rotated_prep(prep, k: int):
+        """Rotate every preprocessing image by k * 90 degrees (CCW)."""
+        from modules.image_preprocessing import PreprocessingResult
+
+        def rot(arr):
+            return np.rot90(arr, k).copy() if arr is not None else None
+
+        inter = {
+            key: rot(value)
+            for key, value in (prep.intermediate_images or {}).items()
+            if value is not None
+        }
+        return PreprocessingResult(
+            original=rot(prep.original),
+            gray=rot(prep.gray),
+            blurred=rot(prep.blurred),
+            edges=rot(prep.edges),
+            threshold=rot(prep.threshold),
+            intermediate_images=inter,
+            enhanced_gray=rot(prep.enhanced_gray),
+        )
+
     def _enhance_warped_gray(self, gray: np.ndarray) -> np.ndarray:
         bg = cv2.medianBlur(gray, 31)
         bg = np.clip(bg, 1, 255)
@@ -122,6 +145,35 @@ class OMRPipeline:
             return M
         except Exception:
             return None
+
+    def _best_marker_mapping(self, corners: np.ndarray, layout, warp_src: np.ndarray, w: int, h: int):
+        """Pick the marker ordering whose NIM reads most confidently."""
+        best_M, best_shift, best_score = None, 0, -1.0
+        PDF_W, PDF_H = 595.27, 841.89
+        sx, sy = w / PDF_W, h / PDF_H
+        nim_r = max(4, int(round(float(getattr(layout, "nim_bubble_radius", 7.5)) * sx)))
+        nim_centers = [
+            [(int(px * sx), int((PDF_H - py) * sy))
+             for px, py in layout.nim_bubble_coords.get(d, [])]
+            for d in range(4)
+        ]
+        for shift in range(4):
+            M = self._calibrate_from_markers(np.roll(corners, shift, axis=0), layout)
+            if M is None:
+                continue
+            warped = self._apply_M(warp_src, M, w, h)
+            if warped is None:
+                continue
+            try:
+                analysis = self._enhance_warped_gray(warped)
+                reading = self.nim_reader.read_nim(analysis, nim_centers, radius=nim_r)
+                valid = sum(1 for d in reading.digits if d.status == "valid")
+                score = valid * 10.0 + float(reading.confidence)
+            except Exception:
+                score = 0.0
+            if score > best_score:
+                best_score, best_M, best_shift = score, M, shift
+        return best_M, best_shift
 
     def _apply_M(self, img: np.ndarray, M: np.ndarray, w: int, h: int):
         try:
@@ -193,10 +245,40 @@ class OMRPipeline:
 
             # Detect
             result.stage_reached = 'paper_detection'
+            rotated_used = False
             detection = self.paper_detector.detect(prep)
             if not detection.success or detection.corners is None:
-                result.error_message = f"Deteksi lembar/marker gagal: {detection.error_message}. Pastikan 4 marker sudut terlihat jelas."
-                return result
+                result.warnings.append(f"Deteksi awal: {detection.error_message or 'marker tidak ditemukan'}")
+                recovered = False
+                # Phone EXIF orientation 6 needs a 270 CCW (= 90 CW) correction,
+                # so try that rotation first, then the other two.
+                for k, degrees in ((3, 270), (1, 90), (2, 180)):
+                    alt = self._rotated_prep(prep, k)
+                    alt_detection = self.paper_detector.detect(alt)
+                    if alt_detection.success and alt_detection.corners is not None:
+                        prep = alt
+                        detection = alt_detection
+                        recovered = True
+                        rotated_used = True
+                        result.warnings.append(f"Rotasi otomatis {degrees}° diterapkan.")
+                        break
+                if not recovered:
+                    result.error_message = (
+                        "Marker sudut tidak terdeteksi setelah beberapa percobaan. "
+                        "Coba foto lebih tegak, terang, dan pastikan keempat marker terlihat."
+                    )
+                    return result
+            if rotated_used:
+                result.original = prep.original
+                result.gray = prep.gray
+                result.blurred = prep.blurred
+                result.edges = prep.edges
+                if full_visualization:
+                    try:
+                        contours, _ = cv2.findContours(prep.edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+                        result.contours_img = self.visualizer.draw_contours_debug(prep.original, contours)
+                    except Exception as e:
+                        result.warnings.append(f"Viz contours: {e}")
             if full_visualization:
                 try:
                     result.paper_detected_img = self.visualizer.draw_paper_corners(prep.original, detection.corners)
@@ -211,10 +293,16 @@ class OMRPipeline:
 
             # Warp - prefer marker-calibrated mapping if available
             result.stage_reached = 'perspective_correction'
-            M = self._calibrate_from_markers(detection.corners, layout) if getattr(detection, "method", "") == "registration_markers" else None
             warp_src = getattr(prep, "enhanced_gray", None)
             if warp_src is None:
                 warp_src = prep.gray
+            M = self._calibrate_from_markers(detection.corners, layout) if getattr(detection, "method", "") == "registration_markers" else None
+            if M is not None:
+                best_M, shift = self._best_marker_mapping(detection.corners, layout, warp_src, TW, TH)
+                if best_M is not None:
+                    M = best_M
+                    if shift:
+                        result.warnings.append(f"Orientasi halaman dikoreksi otomatis ({shift * 90}°).")
             if M is not None:
                 warped = self._apply_M(warp_src, M, TW, TH)
                 warped_color = self._apply_M(prep.original, M, TW, TH)

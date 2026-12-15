@@ -28,6 +28,8 @@ STAGE_GROUPS = (
 
 def _friendly_error(msg: str) -> str:
     low = (msg or "").lower()
+    if "heic" in low or "heif" in low:
+        return "Format HEIC/HEIF dari HP tidak didukung. Simpan foto sebagai JPG lalu unggah ulang."
     if "marker" in low:
         return "Marker sudut tidak terdeteksi. Coba foto lebih tegak dan terang, serta pastikan keempat marker sudut terlihat."
     if "perspektif" in low:
@@ -155,7 +157,7 @@ def show():
         tab_up, tab_cam = st.tabs(["Unggah Gambar", "Kamera"])
         with tab_up:
             files = st.file_uploader(
-                "Pilih JPG/PNG", type=["jpg", "jpeg", "png"],
+                "Pilih gambar", type=["jpg", "jpeg", "png", "webp", "bmp", "tiff"],
                 accept_multiple_files=True, key="scanner_upload",
             )
             file_items = []
@@ -239,10 +241,13 @@ def _process_batch(file_items, tmpl, full_viz: bool):
                 storage.save_scan_image(data, name)
             except Exception:
                 pass
-            if summary.get("processing_status") == "success":
+            proc_status = summary.get("processing_status")
+            if proc_status == "success":
                 ok += 1
                 if summary.get("uncertain", 0) or summary.get("multiple", 0):
                     review += 1
+            elif proc_status == "needs_review":
+                review += 1
             else:
                 fail += 1
         except Exception as exc:
@@ -262,9 +267,23 @@ def _run_one(img_bytes: bytes, filename: str, tmpl, full_viz: bool) -> dict:
     pipeline = OMRPipeline(tmpl, fill_threshold=None)
     result = pipeline.process(img_bytes, full_visualization=full_viz)
     if not (result.success and result.grading_result):
-        summary = _fail_summary(tmpl.title, filename, result.error_message or "Pemrosesan gagal.")
+        reason = _friendly_error(result.error_message or "Pemrosesan gagal.")
+        summary = _fail_summary(tmpl.title, filename, reason, status="needs_review")
         summary["warnings"] = result.warnings
         summary["stage_reached"] = result.stage_reached
+        nq = int(getattr(tmpl, "num_questions", 0) or 0)
+        summary["total_questions"] = nq
+        summary["uncertain"] = nq
+        summary["question_results"] = [{
+            "question_num": q,
+            "correct_answer": (getattr(tmpl, "answer_key", {}) or {}).get(str(q), "—"),
+            "student_answer": None,
+            "is_correct": False,
+            "status": "uncertain",
+            "confidence": 0.0,
+            "manually_corrected": False,
+            "original_answer": None,
+        } for q in range(1, nq + 1)]
         return {"summary": summary, "annotated_png": None, "viz": {}}
     gr = result.grading_result
     ann_png = visualizer.image_to_bytes(result.annotated, "PNG") if result.annotated is not None else None
@@ -302,10 +321,10 @@ def _run_one(img_bytes: bytes, filename: str, tmpl, full_viz: bool) -> dict:
     return {"summary": summary, "annotated_png": ann_png, "viz": viz}
 
 
-def _fail_summary(title, filename, msg):
+def _fail_summary(title, filename, msg, status="failed"):
     return {
         "nim": "—", "exam_title": title, "source_file": filename,
-        "processing_status": "failed", "error_message": msg,
+        "processing_status": status, "error_message": msg,
         "timestamp": datetime.now().isoformat(), "correct": 0, "incorrect": 0,
         "blank": 0, "multiple": 0, "uncertain": 0, "score": 0,
         "percentage": 0, "total_questions": 0, "question_results": [], "warnings": [],
@@ -318,7 +337,16 @@ def _render_results(outputs, tmpl):
     out = outputs[int(picked.split(".")[0]) - 1]
     s = out.get("summary", {})
 
-    if s.get("processing_status") != "success":
+    status = s.get("processing_status")
+    if status == "needs_review":
+        st.warning(s.get("error_message", "Lembar ini perlu ditinjau manual."))
+        st.caption("Jawaban tidak dapat dibaca otomatis. Isi atau koreksi manual di halaman Hasil & Laporan.")
+        for w in s.get("warnings", []):
+            st.caption(str(w))
+        if st.button("Buka Hasil & Laporan", key="review_goto_results"):
+            shell.go("results")
+        return
+    if status != "success":
         st.error(_friendly_error(s.get("error_message", "")))
         with st.expander("Detail teknis"):
             st.caption(f"Tahap: {s.get('stage_reached', '—')}")

@@ -39,8 +39,13 @@ def show():
         return
 
     successful = [r for r in results if r.get("processing_status") == "success"]
-    failed = [r for r in results if r.get("processing_status") != "success"]
-    needs_review = [r for r in successful if r.get("uncertain", 0) > 0 or r.get("multiple", 0) > 0]
+    failed = [r for r in results if r.get("processing_status") == "failed"]
+    needs_review = [
+        r for r in results
+        if r.get("processing_status") == "needs_review"
+        or (r.get("processing_status") == "success"
+            and (r.get("uncertain", 0) > 0 or r.get("multiple", 0) > 0))
+    ]
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Total", len(results))
@@ -99,7 +104,11 @@ def show():
             "Benar": r.get("correct", 0), "Salah": r.get("incorrect", 0),
             "Kosong": r.get("blank", 0), "Ganda": r.get("multiple", 0), "Ragu": r.get("uncertain", 0),
             "Skor": r.get("score", 0), "%": round(r.get("percentage", 0), 1),
-            "Status": r.get("processing_status", "—"),
+            "Status": {
+                "success": "Berhasil",
+                "needs_review": "Perlu tinjau",
+                "failed": "Gagal",
+            }.get(r.get("processing_status"), r.get("processing_status", "—")),
         })
     st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
 
@@ -107,10 +116,17 @@ def show():
     st.subheader("Detail & Koreksi Manual")
     for idx, r in enumerate(results):
         nim = r.get("nim", "—")
-        ok = r.get("processing_status") == "success"
-        tag = " [perlu tinjau]" if ok and (r.get("uncertain", 0) > 0 or r.get("multiple", 0) > 0) else ""
-        with st.expander(f"{'OK' if ok else 'GAGAL'} | {r.get('source_file','—')} | NIM {nim} | {r.get('percentage',0):.1f}%{tag}"):
-            if not ok:
+        status = r.get("processing_status")
+        ok = status == "success"
+        needs = status == "needs_review"
+        tag = " [perlu tinjau]" if needs or (ok and (r.get("uncertain", 0) > 0 or r.get("multiple", 0) > 0)) else ""
+        bad = "TINJAU" if needs else ("OK" if ok else "GAGAL")
+        with st.expander(f"{bad} | {r.get('source_file','—')} | NIM {nim} | {r.get('percentage',0):.1f}%{tag}"):
+            if needs:
+                st.warning(r.get("error_message", "Lembar perlu ditinjau manual."))
+                for w in r.get("warnings", []):
+                    st.caption(str(w))
+            elif not ok:
                 st.error(r.get("error_message", "Gagal diproses."))
                 continue
             m1, m2, m3, m4, m5 = st.columns(5)

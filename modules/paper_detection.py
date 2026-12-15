@@ -151,7 +151,9 @@ class PaperDetector:
 
         edge_cands = [preprocessed_result.edges]
         imd = getattr(preprocessed_result, "intermediate_images", {}) or {}
-        eg = imd.get("enhanced") or preprocessed_result.gray
+        eg = imd.get("enhanced")
+        if eg is None:
+            eg = preprocessed_result.gray
         e2 = cv2.Canny(cv2.GaussianBlur(eg, (5, 5), 0), 30, 120)
         edge_cands.append(cv2.dilate(e2, np.ones((3, 3), np.uint8), 1))
 
