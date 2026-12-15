@@ -7,12 +7,14 @@ uneven lighting, shadows, blur, and faint pencil marks.
 """
 from __future__ import annotations
 
+import io
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Optional, Tuple, Union
 
 import cv2
 import numpy as np
+from PIL import Image, ImageOps
 
 from modules.config import (
     BLUR_LAPLACIAN_THRESHOLD,
@@ -44,6 +46,35 @@ class ImagePreprocessor:
     TARGET_MIN_DIM = 1600
     TARGET_MAX_DIM = 2600
 
+    @staticmethod
+    def _decode_image(raw: bytes, name: str = "gambar") -> np.ndarray:
+        """Decode with EXIF orientation applied, then fall back to OpenCV."""
+        header = raw[:16].lower()
+        if b"ftypheic" in header or b"ftypheix" in header or b"ftypmif1" in header:
+            raise ValueError(
+                "Format HEIC/HEIF dari iPhone tidak didukung. "
+                "Simpan foto sebagai JPG terlebih dahulu."
+            )
+        try:
+            with Image.open(io.BytesIO(raw)) as pil:
+                pil = ImageOps.exif_transpose(pil)
+                if pil.mode not in ("RGB", "L"):
+                    pil = pil.convert("RGB")
+                arr = np.asarray(pil)
+                if arr.ndim == 2:
+                    return arr.copy()
+                return cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+        except Exception:
+            arr = np.frombuffer(raw, dtype=np.uint8)
+            img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            if img is None:
+                img = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
+            if img is None:
+                raise ValueError(
+                    f"{name} tidak dapat dibaca. Gunakan JPG, PNG, atau WEBP."
+                )
+            return img
+
     def load_image(self, source: Union[str, Path, bytes, np.ndarray]) -> np.ndarray:
         if isinstance(source, np.ndarray):
             if source.size == 0:
@@ -58,22 +89,10 @@ class ImagePreprocessor:
             path = Path(source)
             if not path.exists():
                 raise FileNotFoundError(f"Image file not found: {path}")
-            img = cv2.imread(str(path), cv2.IMREAD_COLOR)
-            if img is None:
-                # try grayscale
-                img = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
-            if img is None:
-                raise ValueError(f"OpenCV could not decode image: {path}")
-            return img
+            return self._decode_image(path.read_bytes(), path.name)
 
         if isinstance(source, (bytes, bytearray)):
-            arr = np.frombuffer(source, dtype=np.uint8)
-            img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-            if img is None:
-                img = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
-            if img is None:
-                raise ValueError("OpenCV could not decode image from bytes.")
-            return img
+            return self._decode_image(bytes(source))
 
         raise TypeError(f"Unsupported source type: {type(source).__name__}.")
 
@@ -131,10 +150,10 @@ class ImagePreprocessor:
         scale = 1.0
         if mn < self.TARGET_MIN_DIM:
             scale = self.TARGET_MIN_DIM / float(mn)
-        # cap max to avoid huge memory
+        # Phone photos can be very large: keep processing bounded.
         if mx * scale > self.TARGET_MAX_DIM:
             scale = self.TARGET_MAX_DIM / float(mx)
-        if scale <= 1.05:
+        if abs(scale - 1.0) < 0.05:
             return image.copy()
         new_w = max(1, int(round(w * scale)))
         new_h = max(1, int(round(h * scale)))

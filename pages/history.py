@@ -99,7 +99,11 @@ def show():
             "Salah": r.get("incorrect", 0),
             "Skor": f"{r.get('score', 0):.1f}",
             "Persentase": f"{r.get('percentage', 0):.1f}%",
-            "Status": r.get("processing_status", "—"),
+            "Status": {
+                "success": "Berhasil",
+                "needs_review": "Perlu tinjau",
+                "failed": "Gagal",
+            }.get(r.get("processing_status"), r.get("processing_status", "—")),
             "Waktu": ts,
         })
 
@@ -114,12 +118,18 @@ def show():
         nim = r.get("nim", "—")
         pct = r.get("percentage", 0)
         status = r.get("processing_status", "—")
-        label_status = "Berhasil" if status == "success" else "Gagal"
+        label_status = {
+            "success": "Berhasil",
+            "needs_review": "Perlu tinjau",
+            "failed": "Gagal",
+        }.get(status, status)
 
         with st.expander(
             f"{label_status} · NIM: **{nim}**  |  {pct:.1f}%  |  {r.get('exam_title', '—')}"
         ):
-            if status != "success":
+            if status == "needs_review":
+                st.warning(r.get("error_message", "Lembar perlu ditinjau manual."))
+            elif status != "success":
                 st.error(r.get("error_message", "Gagal diproses."))
             else:
                 cols = st.columns(5)
