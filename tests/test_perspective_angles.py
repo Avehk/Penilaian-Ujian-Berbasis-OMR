@@ -27,8 +27,11 @@ EXPECTED_NIM = "2301"
 ANGLES = (-30, -15, 0, 15, 30)
 
 
-def warp_tilt(image: np.ndarray, yaw: float, pitch: float) -> np.ndarray:
-    """Project the sheet through a simple yaw/pitch camera model."""
+def warp_tilt(image: np.ndarray, yaw: float, pitch: float, fill: float = 0.84) -> np.ndarray:
+    """Project the sheet through a simple yaw/pitch camera model.
+
+    fill controls how much of the frame the sheet occupies.
+    """
     h, w = image.shape[:2]
     src = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
 
@@ -56,7 +59,7 @@ def warp_tilt(image: np.ndarray, yaw: float, pitch: float) -> np.ndarray:
 
     center = (projected.max(axis=0) + projected.min(axis=0)) / 2.0
     span = projected.max(axis=0) - projected.min(axis=0)
-    scale = min(w * 0.84 / span[0], h * 0.84 / span[1])
+    scale = min(w * fill / span[0], h * fill / span[1])
     dst = (projected - center) * scale + np.float32([w / 2, h / 2])
 
     matrix = cv2.getPerspectiveTransform(src, dst)
@@ -96,6 +99,28 @@ def main() -> None:
         print(f"pitch {pitch:>4}: " + "  ".join(f"{v:>4}" for v in line))
     total = len(ANGLES) ** 2
     print(f"OK={ok}/{total}  NIM?={wrong}  FAIL={failed}")
+
+    # Smaller sheet-in-frame variants (phone photo from farther away).
+    for fill in (0.50, 0.70):
+        small_ok = small_wrong = small_fail = 0
+        print(f"fill={fill}:")
+        for pitch in (-30, 0, 30):
+            line = []
+            for yaw in (-30, 0, 30):
+                tilted = warp_tilt(base, yaw, pitch, fill=fill)
+                _, encoded = cv2.imencode(".jpg", tilted, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+                result = OMRPipeline(template).process(encoded.tobytes(), full_visualization=False)
+                if not result.success:
+                    small_fail += 1
+                    line.append("FAIL")
+                elif getattr(getattr(result, "grading_result", None), "nim", "") == EXPECTED_NIM:
+                    small_ok += 1
+                    line.append("OK")
+                else:
+                    small_wrong += 1
+                    line.append("NIM?")
+            print(f"  pitch {pitch:>4}: " + "  ".join(f"{v:>4}" for v in line))
+        print(f"  OK={small_ok}/9  NIM?={small_wrong}  FAIL={small_fail}")
 
 
 if __name__ == "__main__":

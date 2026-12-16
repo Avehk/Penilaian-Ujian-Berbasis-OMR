@@ -25,7 +25,7 @@ class DetectionResult:
 
 class PaperDetector:
     def __init__(self, config=None):
-        self.min_area_ratio = 0.20
+        self.min_area_ratio = 0.08
         self.max_area_ratio = 0.995
         self.approx_epsilon = 0.02
 
@@ -199,7 +199,12 @@ class PaperDetector:
         eg = imd.get("enhanced")
         if eg is None:
             eg = preprocessed_result.gray
-        e2 = cv2.Canny(cv2.GaussianBlur(eg, (5, 5), 0), 30, 120)
+        med = float(np.median(eg))
+        lower = int(max(0, (1.0 - 0.33) * med))
+        upper = int(min(255, (1.0 + 0.33) * med))
+        if upper - lower < 20:
+            lower, upper = max(0, lower - 15), min(255, upper + 15)
+        e2 = cv2.Canny(cv2.GaussianBlur(eg, (5, 5), 0), lower, upper)
         edge_cands.append(cv2.dilate(e2, np.ones((3, 3), np.uint8), 1))
 
         for edges in edge_cands:
@@ -233,7 +238,7 @@ class PaperDetector:
             contours = sorted(contours, key=cv2.contourArea, reverse=True)[:8]
             for cnt in contours:
                 area = cv2.contourArea(cnt)
-                if area < total * 0.15:
+                if area < total * 0.05:
                     continue
                 peri = cv2.arcLength(cnt, True)
                 approx = cv2.approxPolyDP(cnt, 0.03 * peri, True)
@@ -292,7 +297,7 @@ class PaperDetector:
                 return False
             area = abs(cv2.contourArea(pts))
             ratio = area / float(h * w)
-            if ratio < (0.15 if strict else 0.10) or ratio > 0.995:
+            if ratio < (0.06 if strict else 0.04) or ratio > 0.995:
                 return False
             x, y, bw, bh = cv2.boundingRect(pts)
             if bw < 50 or bh < 50:

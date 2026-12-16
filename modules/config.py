@@ -102,8 +102,8 @@ NIM_SECTION_HEIGHT = 172.0  # points
 INSTRUCTIONS_HEIGHT = 22.0  # points
 
 # Registration marker size and inset from page edge
-MARKER_SIZE = 22.0    # points  (square side length)
-MARKER_INSET = 18.0   # points  (distance from page edge to marker outer corner)
+MARKER_SIZE = 30.0    # points  (larger square for reliable corner detection)
+MARKER_INSET = 16.0   # points  (distance from page edge to marker outer corner)
 
 # ---------------------------------------------------------------------------
 # NIM (Nomor Induk Mahasiswa / student ID) configuration

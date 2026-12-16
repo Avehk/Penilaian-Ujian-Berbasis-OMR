@@ -179,13 +179,14 @@ class PDFGenerator:
         i = MARKER_INSET
         # High-contrast filled square with inner cut for robust detection
         for (x, y) in [(i, i), (PAGE_WIDTH - i - s, i), (i, PAGE_HEIGHT - i - s), (PAGE_WIDTH - i - s, PAGE_HEIGHT - i - s)]:
+            ring = s * 0.18
+            core = s * 0.34
             c.setFillColor(colors.black)
             c.rect(x, y, s, s, fill=1, stroke=0)
             c.setFillColor(colors.white)
-            inset = 4.5
-            c.rect(x + inset, y + inset, s - 2 * inset, s - 2 * inset, fill=1, stroke=0)
+            c.rect(x + ring, y + ring, s - 2 * ring, s - 2 * ring, fill=1, stroke=0)
             c.setFillColor(colors.black)
-            c.rect(x + 8.5, y + 8.5, s - 17, s - 17, fill=1, stroke=0)
+            c.rect(x + core, y + core, s - 2 * core, s - 2 * core, fill=1, stroke=0)
 
     def _draw_header(self, c: rl_canvas.Canvas, template: ExamTemplate):
         c.setFillColor(colors.black)
