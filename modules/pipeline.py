@@ -107,7 +107,7 @@ class OMRPipeline:
         except Exception:
             return None
 
-    def _calibrate_from_markers(self, corners: np.ndarray, layout) -> Optional[np.ndarray]:
+    def _calibrate_from_markers(self, corners: np.ndarray, layout, marker_size: Optional[float] = None) -> Optional[np.ndarray]:
         """
         Refine paper->canonical mapping using known marker RECT positions.
         detection corners = marker centers (tl,tr,br,bl).
@@ -118,7 +118,7 @@ class OMRPipeline:
             src = corners.astype(np.float32)
             if src.shape != (4, 2):
                 return None
-            ms = float(getattr(layout, "marker_size", 22.0))
+            ms = float(marker_size if marker_size is not None else getattr(layout, "marker_size", 22.0))
             mi = float(getattr(layout, "marker_inset", 18.0))
             # destination marker centers in CANONICAL image coords (origin top-left, A4 target)
             # Use same canonical as PerspectiveCorrector
@@ -228,28 +228,31 @@ class OMRPipeline:
                 warp_src = cand_prep.gray
             qarea = abs(float(cv2.contourArea(np.asarray(cand_det.corners, dtype=np.float32))))
             area_bonus = min(1.0, qarea / float(w * h)) * 0.2
+            is_marker = getattr(cand_det, "method", "") == "registration_markers"
+            sizes = (getattr(layout, "marker_size", 30.0), 22.0) if is_marker else (None,)
             for shift in range(4):
                 src = np.roll(cand_det.corners, shift, axis=0).astype(np.float32)
-                if getattr(cand_det, "method", "") == "registration_markers":
-                    M = self._calibrate_from_markers(src, layout)
-                else:
-                    try:
-                        M = cv2.getPerspectiveTransform(src, dst)
-                    except Exception:
-                        M = None
-                if M is None:
-                    continue
-                warped = self._apply_M(warp_src, M, w, h)
-                if warped is None:
-                    continue
-                score = (
-                    self._nim_score_for_warp(warped, layout, w, h)
-                    + float(getattr(cand_det, "confidence", 0.0)) * 0.5
-                    + area_bonus
-                )
-                if score > best_score:
-                    best_score = score
-                    best = (cand_prep, cand_det, M, shift)
+                for marker_size in sizes:
+                    if is_marker:
+                        M = self._calibrate_from_markers(src, layout, marker_size)
+                    else:
+                        try:
+                            M = cv2.getPerspectiveTransform(src, dst)
+                        except Exception:
+                            M = None
+                    if M is None:
+                        continue
+                    warped = self._apply_M(warp_src, M, w, h)
+                    if warped is None:
+                        continue
+                    score = (
+                        self._nim_score_for_warp(warped, layout, w, h)
+                        + float(getattr(cand_det, "confidence", 0.0)) * 0.5
+                        + area_bonus
+                    )
+                    if score > best_score:
+                        best_score = score
+                        best = (cand_prep, cand_det, M, shift)
         return best
 
     def _apply_M(self, img: np.ndarray, M: np.ndarray, w: int, h: int):
