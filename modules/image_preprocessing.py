@@ -58,7 +58,14 @@ class ImagePreprocessor:
         try:
             with Image.open(io.BytesIO(raw)) as pil:
                 pil = ImageOps.exif_transpose(pil)
-                if pil.mode not in ("RGB", "L"):
+                if pil.mode in ("RGBA", "LA") or (
+                    pil.mode == "P" and "transparency" in pil.info
+                ):
+                    white_bg = Image.new("RGB", pil.size, (255, 255, 255))
+                    rgba = pil.convert("RGBA")
+                    white_bg.paste(rgba, mask=rgba.split()[-1])
+                    pil = white_bg
+                elif pil.mode not in ("RGB", "L"):
                     pil = pil.convert("RGB")
                 arr = np.asarray(pil)
                 if arr.ndim == 2:
@@ -161,8 +168,15 @@ class ImagePreprocessor:
         return cv2.resize(image, (new_w, new_h), interpolation=interp)
 
     def _normalize_illumination(self, gray: np.ndarray) -> np.ndarray:
-        """Reduce shadows/uneven lighting."""
-        bg = cv2.medianBlur(gray, 31)
+        """Reduce shadows/uneven lighting without eroding bubbles or corner markers."""
+        h, w = gray.shape[:2]
+        # Estimate background at 1/4 scale so effective kernel (~124px) exceeds
+        # filled bubble diameter (~51px) and corner marker size (~80px).
+        small_w = max(32, w // 4)
+        small_h = max(32, h // 4)
+        small = cv2.resize(gray, (small_w, small_h), interpolation=cv2.INTER_AREA)
+        bg_small = cv2.medianBlur(small, 31)
+        bg = cv2.resize(bg_small, (w, h), interpolation=cv2.INTER_LINEAR)
         bg = np.clip(bg, 1, 255)
         norm = cv2.divide(gray, bg, scale=255)
         return np.clip(norm, 0, 255).astype(np.uint8)
@@ -187,12 +201,21 @@ class ImagePreprocessor:
             original = np.clip(original, 0, 255).astype(np.uint8)
 
         gray = self._to_grayscale(original)
+
+        # Jalur 1 (Deteksi kertas & marker): pertahankan kontras kertas vs latar
+        blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+        edges = self._apply_canny(blurred)
+
+        # Jalur 2 (Deteksi isian bulatan): normalisasi bayangan & tingkatkan kontras tinta
         enhanced = self._enhance_for_marks(gray)
-        denoised = cv2.fastNlMeansDenoising(enhanced, h=7, templateWindowSize=7, searchWindowSize=21)
-        blurred = cv2.GaussianBlur(denoised, (5, 5), 0)
+        denoised = cv2.fastNlMeansDenoising(
+            enhanced, h=7, templateWindowSize=7, searchWindowSize=21
+        )
 
         # OTSU (ink -> 255)
-        _, thresh_otsu = cv2.threshold(denoised, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        _, thresh_otsu = cv2.threshold(
+            denoised, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
+        )
         # Adaptive (handles uneven lighting)
         thresh_adapt = cv2.adaptiveThreshold(
             denoised, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 31, 8
@@ -203,8 +226,6 @@ class ImagePreprocessor:
         k = np.ones((2, 2), np.uint8)
         thresh = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, k, iterations=1)
         thresh = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, k, iterations=1)
-
-        edges = self._apply_canny(blurred)
 
         return PreprocessingResult(
             original=original,
@@ -236,13 +257,9 @@ class ImagePreprocessor:
         return cv2.GaussianBlur(image, (kernel_size, kernel_size), 0)
 
     def _apply_canny(self, image: np.ndarray) -> np.ndarray:
-        sigma = 0.33
         med = float(np.median(image))
-        lower = int(max(0, (1.0 - sigma) * med))
-        upper = int(min(255, (1.0 + sigma) * med))
-        # ensure separation
-        if upper - lower < 20:
-            lower, upper = max(0, lower - 15), min(255, upper + 15)
+        lower = int(min(80, max(15, 0.33 * med)))
+        upper = int(min(180, max(lower + 30, 0.85 * med)))
         edges = cv2.Canny(image, lower, upper)
         # strengthen for faint sheets
         edges = cv2.dilate(edges, np.ones((2, 2), np.uint8), iterations=1)

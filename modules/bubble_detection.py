@@ -44,16 +44,24 @@ class BubbleDetector:
         self.confidence_high = confidence_high
         self.confidence_medium = confidence_medium
 
-    def _ink_from_gray_roi(self, region_gray: np.ndarray, mask: np.ndarray) -> float:
-        """Mark strength from grayscale ROI (0-1). Robust to illumination."""
+    def _ink_from_gray_roi(
+        self,
+        region_gray: np.ndarray,
+        mask: np.ndarray,
+        paper_bg: Optional[float] = None,
+    ) -> float:
+        """Mark strength from grayscale ROI (0-1). Robust to solid fills and illumination."""
         total = int(np.count_nonzero(mask))
         if total <= 0 or region_gray.size == 0:
             return 0.0
         vals = region_gray[mask > 0].astype(np.float32)
-        bg = float(np.percentile(vals, 85))  # paper background estimate
-        # darkness relative to local background
-        dark = (np.clip(bg - vals, 0, 255) / max(bg, 40.0))
-        # use upper tail (ink pixels) to tolerate small ticks
+        local_bg = float(np.percentile(vals, 85))
+        # Gunakan latar kertas di luar bulatan agar bulatan hitam penuh tidak membuat bg ikut hitam
+        bg = max(local_bg, float(paper_bg)) if paper_bg is not None else max(local_bg, 180.0)
+        bg = max(bg, 160.0)
+        # darkness relative to paper background
+        dark = np.clip(bg - vals, 0, 255) / bg
+        # use upper tail (ink pixels) to tolerate small ticks AND solid fills
         score = float(np.percentile(dark, 80)) * 0.5 + float(np.mean(dark > 0.25)) * 0.8
         return max(0.0, min(1.0, score))
 
@@ -73,7 +81,8 @@ class BubbleDetector:
                        radius: int = 10, binary_hint: Optional[np.ndarray] = None) -> BubbleReading:
         """
         Measure mark strength. Accepts grayscale/threshold image.
-        Uses inner-vs-ring scoring to ignore printed bubble outlines and detect ticks/fills.
+        Uses inner-vs-ring scoring and external paper background reference
+        to ignore printed bubble outlines and handle solid fills cleanly.
         """
         cx, cy, radius = int(cx), int(cy), int(max(4, radius))
         if image is None or image.size == 0:
@@ -96,32 +105,28 @@ class BubbleDetector:
         core = np.zeros_like(base); cv2.circle(core, (rcx, rcy), r_core, 255, -1)
         ring = cv2.subtract(base, core)
 
-        # Use grayscale scoring if image looks like grayscale (not pure binary extremes) or always compute
-        if len(region.shape) == 3:
+        if region.ndim == 3:
             region_g = cv2.cvtColor(region, cv2.COLOR_BGR2GRAY)
         else:
             region_g = region
+
         is_binary_like = False
         vals_s = region_g[base > 0]
         if vals_s.size:
-            u = np.unique(vals_s)
-            if len(u) <= 4:
+            if len(np.unique(vals_s)) <= 4:
                 is_binary_like = True
 
         if is_binary_like:
             d_core = self._ink_from_binary_roi(region_g, core)
             d_inner = self._ink_from_binary_roi(region_g, inner)
             d_ring = self._ink_from_binary_roi(region_g, ring)
-            # outline penalty: ring can be printed outline
             outline_pen = min(d_ring, 0.45) * 0.55
             mark_score = max(0.0, 0.6 * d_core + 0.25 * d_inner + 0.15 * d_ring - outline_pen)
-            # blob support
             ink = ((region_g >= 128) & (base > 0)).astype(np.uint8) * 255
             cnts, _ = cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             blob = 0.0
             if cnts:
                 blob = float(max(cv2.contourArea(c) for c in cnts)) / max(1, int(np.count_nonzero(base)))
-            # center-weight blob
             ink_core = ((region_g >= 128) & (core > 0)).astype(np.uint8) * 255
             cnts2, _ = cv2.findContours(ink_core, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             blob_core = float(max((cv2.contourArea(c) for c in cnts2), default=0.0)) / max(1, int(np.count_nonzero(core)))
@@ -129,9 +134,19 @@ class BubbleDetector:
             if d_core < 0.08 and d_inner < 0.08 and blob_core < 0.08:
                 mark_score = min(mark_score, 0.06 + blob * 0.2)
         else:
-            s_core = self._ink_from_gray_roi(region_g, core)
-            s_inner = self._ink_from_gray_roi(region_g, inner)
-            s_ring = self._ink_from_gray_roi(region_g, ring)
+            # Ambil referensi latar kertas di sekitar bulatan agar bulatan hitam penuh tidak menekan bg
+            pad = int(round(radius * 1.6))
+            px1, py1 = max(0, cx - pad), max(0, cy - pad)
+            px2, py2 = min(w, cx + pad), min(h, cy + pad)
+            outer_patch = image[py1:py2, px1:px2]
+            if outer_patch.ndim == 3:
+                outer_patch = cv2.cvtColor(outer_patch, cv2.COLOR_BGR2GRAY)
+            paper_bg = float(np.percentile(outer_patch, 90)) if outer_patch.size else 220.0
+            paper_bg = max(paper_bg, 180.0)
+
+            s_core = self._ink_from_gray_roi(region_g, core, paper_bg=paper_bg)
+            s_inner = self._ink_from_gray_roi(region_g, inner, paper_bg=paper_bg)
+            s_ring = self._ink_from_gray_roi(region_g, ring, paper_bg=paper_bg)
             mark_score = 0.65 * s_core + 0.25 * s_inner + 0.10 * max(0.0, s_ring - 0.15)
 
         mark_score = float(max(0.0, min(1.0, mark_score)))
@@ -147,7 +162,7 @@ class BubbleDetector:
             status = "filled" if is_filled else "empty"
 
         return BubbleReading(0, 0, cx, cy, radius, mark_score, bool(is_filled), float(conf), status)
-
+    
     def analyze_question(self, image: np.ndarray, bubble_centers: List[Tuple[int, int]],
                          option_labels: List[str], question_num: int,
                          radius: int = 10) -> QuestionReading:

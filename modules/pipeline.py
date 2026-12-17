@@ -2,11 +2,12 @@
 Main OMR processing pipeline. Orchestrates all modules.
 Robust to small photos, uneven lighting, faint pencil marks, and answer anomalies.
 """
+import logging
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
 import cv2
 import numpy as np
-from dataclasses import dataclass, field
-from typing import Optional, List, Dict, Tuple
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -83,10 +84,16 @@ class OMRPipeline:
         )
 
     def _enhance_warped_gray(self, gray: np.ndarray) -> np.ndarray:
-        bg = cv2.medianBlur(gray, 31)
+        """Normalize shadows on warped A4 sheet without eroding filled bubbles."""
+        h, w = gray.shape[:2]
+        small_w = max(32, w // 4)
+        small_h = max(32, h // 4)
+        small = cv2.resize(gray, (small_w, small_h), interpolation=cv2.INTER_AREA)
+        bg_small = cv2.medianBlur(small, 31)
+        bg = cv2.resize(bg_small, (w, h), interpolation=cv2.INTER_LINEAR)
         bg = np.clip(bg, 1, 255)
         norm = cv2.divide(gray, bg, scale=255)
-        clahe = cv2.createCLAHE(clipLimit=2.8, tileGridSize=(8, 8))
+        clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
         enh = clahe.apply(norm)
         return cv2.bilateralFilter(enh, 5, 35, 35)
 
@@ -103,74 +110,78 @@ class OMRPipeline:
         try:
             dst = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], dtype=np.float32)
             M = cv2.getPerspectiveTransform(corners.astype(np.float32), dst)
-            return cv2.warpPerspective(img, M, (w, h))
+            return self._apply_M(img, M, w, h)
         except Exception:
             return None
 
-    def _calibrate_from_markers(self, corners: np.ndarray, layout, marker_size: Optional[float] = None) -> Optional[np.ndarray]:
+    def _calibrate_from_markers(
+        self, corners: np.ndarray, layout, marker_size: Optional[float] = None
+    ) -> Optional[np.ndarray]:
         """
         Refine paper->canonical mapping using known marker RECT positions.
         detection corners = marker centers (tl,tr,br,bl).
         layout.registration_markers = marker rect origins (bl, br, tl, tr) in PDF coords bottom-left.
         """
         try:
-            # source: detected marker centers in order tl,tr,br,bl
             src = corners.astype(np.float32)
             if src.shape != (4, 2):
                 return None
-            ms = float(marker_size if marker_size is not None else getattr(layout, "marker_size", 22.0))
-            mi = float(getattr(layout, "marker_inset", 18.0))
-            # destination marker centers in CANONICAL image coords (origin top-left, A4 target)
-            # Use same canonical as PerspectiveCorrector
+            ms = float(marker_size if marker_size is not None else getattr(layout, "marker_size", 30.0))
             from modules.perspective_correction import PerspectiveCorrector
             W, H = PerspectiveCorrector.TARGET_WIDTH, PerspectiveCorrector.TARGET_HEIGHT
             PDF_W, PDF_H = 595.27, 841.89
             sx, sy = W / PDF_W, H / PDF_H
+
             def pdf_marker_center(rect_xy):
                 x, y = rect_xy  # bottom-left of rect in PDF coords
                 cx = x + ms / 2.0
                 cy = y + ms / 2.0
-                # to image coords (top-left origin)
                 ix = cx * sx
                 iy = (PDF_H - cy) * sy
                 return [ix, iy]
-            # layout order stored as [bl, br, tl, tr]
+
             m = layout.registration_markers
             if not m or len(m) != 4:
                 return None
-            bl_c = pdf_marker_center(m[0]); br_c = pdf_marker_center(m[1])
-            tl_c = pdf_marker_center(m[2]); tr_c = pdf_marker_center(m[3])
+            bl_c = pdf_marker_center(m[0])
+            br_c = pdf_marker_center(m[1])
+            tl_c = pdf_marker_center(m[2])
+            tr_c = pdf_marker_center(m[3])
             dst = np.array([tl_c, tr_c, br_c, bl_c], dtype=np.float32)
             M = cv2.getPerspectiveTransform(src, dst)
+            if abs(float(np.linalg.det(M))) < 1e-8:
+                return None
             return M
         except Exception:
             return None
 
+    @staticmethod
+    def _allowed_shifts(corners: np.ndarray) -> Tuple[int, ...]:
+        """Prevent 90°/270° stretching by restricting shifts to portrait-preserving orientations."""
+        pts = np.asarray(corners, dtype=np.float32).reshape(4, 2)
+        avg_w = 0.5 * (
+            float(np.linalg.norm(pts[1] - pts[0])) + float(np.linalg.norm(pts[2] - pts[3]))
+        )
+        avg_h = 0.5 * (
+            float(np.linalg.norm(pts[3] - pts[0])) + float(np.linalg.norm(pts[2] - pts[1]))
+        )
+        if avg_h >= avg_w * 1.05:
+            return (0, 2)  # portrait: hanya cek tegak (0°) dan terbalik (180°)
+        if avg_w >= avg_h * 1.05:
+            return (1, 3)  # landscape: putar ke potret (90° atau 270°)
+        return (0, 2, 1, 3)
+
     def _best_marker_mapping(self, corners: np.ndarray, layout, warp_src: np.ndarray, w: int, h: int):
-        """Pick the marker ordering whose NIM reads most confidently."""
-        best_M, best_shift, best_score = None, 0, -1.0
-        PDF_W, PDF_H = 595.27, 841.89
-        sx, sy = w / PDF_W, h / PDF_H
-        nim_r = max(4, int(round(float(getattr(layout, "nim_bubble_radius", 7.5)) * sx)))
-        nim_centers = [
-            [(int(px * sx), int((PDF_H - py) * sy))
-             for px, py in layout.nim_bubble_coords.get(d, [])]
-            for d in range(4)
-        ]
-        for shift in range(4):
+        """Pick the marker ordering (0° vs 180°) whose layout reads most confidently."""
+        best_M, best_shift, best_score = None, 0, -1e9
+        for shift in self._allowed_shifts(corners):
             M = self._calibrate_from_markers(np.roll(corners, shift, axis=0), layout)
             if M is None:
                 continue
             warped = self._apply_M(warp_src, M, w, h)
             if warped is None:
                 continue
-            try:
-                analysis = self._enhance_warped_gray(warped)
-                reading = self.nim_reader.read_nim(analysis, nim_centers, radius=nim_r)
-                valid = sum(1 for d in reading.digits if d.status == "valid")
-                score = valid * 10.0 + float(reading.confidence)
-            except Exception:
-                score = 0.0
+            score = self._score_warped_layout(warped, layout, w, h)
             if score > best_score:
                 best_score, best_M, best_shift = score, M, shift
         return best_M, best_shift
@@ -189,48 +200,131 @@ class OMRPipeline:
             analysis = self._enhance_warped_gray(warped)
             reading = self.nim_reader.read_nim(analysis, nim_centers, radius=nim_r)
             valid = sum(1 for d in reading.digits if d.status == "valid")
-            return valid * 10.0 + float(reading.confidence)
+            multiple = sum(1 for d in reading.digits if d.status == "multiple")
+            return valid * 10.0 + float(reading.confidence) * 2.0 - multiple * 4.0
         except Exception:
             return 0.0
 
+    def _score_warped_layout(self, warped: np.ndarray, layout, w: int, h: int) -> float:
+        """Combine NIM readability and sampled question-grid sanity to reject misoriented/cropped warps."""
+        PDF_W, PDF_H = 595.27, 841.89
+        sx, sy = w / PDF_W, h / PDF_H
+        nim_r = max(4, int(round(float(getattr(layout, "nim_bubble_radius", 7.5)) * sx)))
+        ans_r = max(5, int(round(float(getattr(layout, "ans_bubble_radius", 9.0)) * sx)))
+
+        try:
+            analysis = self._enhance_warped_gray(warped)
+        except Exception:
+            return -1e6
+
+        # 1. Skor pembacaan NIM
+        nim_score = 0.0
+        nim_centers = [
+            [(int(px * sx), int((PDF_H - py) * sy))
+             for px, py in layout.nim_bubble_coords.get(d, [])]
+            for d in range(4)
+        ]
+        try:
+            reading = self.nim_reader.read_nim(analysis, nim_centers, radius=nim_r)
+            valid = sum(1 for d in reading.digits if d.status == "valid")
+            multiple = sum(1 for d in reading.digits if d.status == "multiple")
+            nim_score = valid * 8.0 + float(reading.confidence) * 3.0 - multiple * 5.0
+        except Exception:
+            nim_score = 0.0
+
+        # 2. Cek kewajaran grid soal (sampling hingga 8 soal tersebar)
+        q_score = 0.0
+        try:
+            q_keys = sorted(layout.question_bubble_coords.keys())
+            if q_keys:
+                step = max(1, len(q_keys) // 8)
+                sample_qs = q_keys[::step][:8]
+                answered = 0
+                multi_or_unc = 0
+                conf_sum = 0.0
+                for qn in sample_qs:
+                    pts = [
+                        (int(px * sx), int((PDF_H - py) * sy))
+                        for px, py in layout.question_bubble_coords[qn]
+                    ]
+                    qr = self.bubble_detector.analyze_question(
+                        analysis, pts, self.template.option_labels, qn, radius=ans_r
+                    )
+                    if qr.status == "answered":
+                        answered += 1
+                        conf_sum += float(qr.confidence)
+                    elif qr.status in ("multiple", "uncertain"):
+                        multi_or_unc += 1
+                q_score = answered * 2.5 + conf_sum * 1.5 - multi_or_unc * 4.5
+        except Exception:
+            q_score = 0.0
+
+        return nim_score + q_score
+
     def _pick_detection(self, prep, layout, w: int, h: int):
-        """Choose detection + mapping with the most readable NIM."""
+        """Choose valid detection + portrait-preserving mapping with the highest layout score."""
         detector = self.paper_detector
         candidates = []
-        detectors = (
-            detector.detect,
-            detector._detect_via_registration_markers,
-            detector._detect_via_largest_contour,
-            detector._detect_via_largest_contour_relaxed,
-        )
-        for fn in detectors:
+
+        # Jalur utama: hormati prioritas & validasi ketat PaperDetector
+        primary = detector.detect(prep)
+        if primary.success and primary.corners is not None:
+            candidates.append((prep, primary))
+
+        # Tambah kandidat pembanding bersih (tanpa melompati ke relaxed bila sudah ada kandidat)
+        for fn_name in ("_detect_concentric_markers", "_detect_via_largest_contour"):
+            fn = getattr(detector, fn_name, None)
+            if fn is None:
+                continue
             try:
                 res = fn(prep)
             except Exception:
                 continue
-            if res.success and res.corners is not None:
+            if (
+                res.success
+                and res.corners is not None
+                and detector._valid_quad(
+                    res.corners,
+                    prep.gray.shape,
+                    strict=True,
+                    is_marker_quad=(res.method == "registration_markers"),
+                )
+            ):
                 candidates.append((prep, res))
-        for k in (3, 1, 2):
-            alt = self._rotated_prep(prep, k)
-            try:
-                res = detector.detect(alt)
-            except Exception:
-                continue
-            if res.success and res.corners is not None:
-                candidates.append((alt, res))
+
+        # Jika belum ada kandidat valid, coba rotasi 90°/180°/270°
+        if not candidates:
+            for k in (1, 2, 3):
+                alt = self._rotated_prep(prep, k)
+                try:
+                    res = detector.detect(alt)
+                except Exception:
+                    continue
+                if res.success and res.corners is not None:
+                    candidates.append((alt, res))
+
+        if not candidates:
+            return None
 
         dst = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
         best = None
-        best_score = -1.0
+        best_score = -1e9
+
         for cand_prep, cand_det in candidates:
-            warp_src = getattr(cand_prep, "enhanced_gray", None)
-            if warp_src is None:
-                warp_src = cand_prep.gray
+            # Gunakan gray bersih agar tidak terjadi double illumination normalization
+            warp_src = cand_prep.gray
+            img_h, img_w = warp_src.shape[:2]
             qarea = abs(float(cv2.contourArea(np.asarray(cand_det.corners, dtype=np.float32))))
-            area_bonus = min(1.0, qarea / float(w * h)) * 0.2
+            area_bonus = min(1.0, qarea / float(img_w * img_h)) * 3.0
+
             is_marker = getattr(cand_det, "method", "") == "registration_markers"
+            conf = float(getattr(cand_det, "confidence", 0.0))
+            # Prioritaskan 4 marker konsentris sejati yang terdeteksi presisi
+            method_bonus = 10.0 if (is_marker and conf >= 0.9) else (3.0 if is_marker else 0.0)
             sizes = (getattr(layout, "marker_size", 30.0), 22.0) if is_marker else (None,)
-            for shift in range(4):
+
+            shifts = self._allowed_shifts(cand_det.corners)
+            for shift in shifts:
                 src = np.roll(cand_det.corners, shift, axis=0).astype(np.float32)
                 for marker_size in sizes:
                     if is_marker:
@@ -238,6 +332,8 @@ class OMRPipeline:
                     else:
                         try:
                             M = cv2.getPerspectiveTransform(src, dst)
+                            if abs(float(np.linalg.det(M))) < 1e-8:
+                                M = None
                         except Exception:
                             M = None
                     if M is None:
@@ -246,8 +342,9 @@ class OMRPipeline:
                     if warped is None:
                         continue
                     score = (
-                        self._nim_score_for_warp(warped, layout, w, h)
-                        + float(getattr(cand_det, "confidence", 0.0)) * 0.5
+                        self._score_warped_layout(warped, layout, w, h)
+                        + method_bonus
+                        + conf * 2.0
                         + area_bonus
                     )
                     if score > best_score:
@@ -257,42 +354,78 @@ class OMRPipeline:
 
     def _apply_M(self, img: np.ndarray, M: np.ndarray, w: int, h: int):
         try:
-            return cv2.warpPerspective(img, M, (w, h))
+            border_val = (255, 255, 255) if img.ndim == 3 else 255
+            return cv2.warpPerspective(
+                img,
+                M,
+                (w, h),
+                flags=cv2.INTER_CUBIC,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=border_val,
+            )
         except Exception:
             return None
 
-    def _refine_centers(self, analysis_img: np.ndarray, centers_map: Dict[int, List[Tuple[int, int]]],
-                        radius: int, max_shift: int = 6) -> Dict[int, List[Tuple[int, int]]]:
-        """Small local search around expected centers to tolerate minor misalignment."""
+    def _refine_centers(
+        self,
+        analysis_img: np.ndarray,
+        centers_map: Dict[int, List[Tuple[int, int]]],
+        radius: int,
+        max_shift: int = 4,
+    ) -> Dict[int, List[Tuple[int, int]]]:
+        """Refine center ONLY for genuinely filled bubbles; keep empty bubbles at exact calibrated centers."""
         if analysis_img is None:
             return centers_map
         h, w = analysis_img.shape[:2]
+        max_shift = min(int(max_shift), 4)
+        roi_size = radius * 2
+        inner_r = max(2, int(radius * 0.6))
+        mask = np.zeros((roi_size, roi_size), dtype=np.uint8)
+        cv2.circle(mask, (radius, radius), inner_r, 255, -1)
+        mask_bool = mask > 0
+
         refined = {}
-        # score function prefers darker mark (for grayscale) / higher ink (binary-like)
         for qn, pts in centers_map.items():
             npts = []
             for (cx, cy) in pts:
-                best = (cx, cy); best_s = -1e9
+                cx_i, cy_i = int(cx), int(cy)
+                if cx_i < radius or cy_i < radius or cx_i >= w - radius or cy_i >= h - radius:
+                    npts.append((cx_i, cy_i))
+                    continue
+
+                orig_roi = analysis_img[cy_i - radius:cy_i + radius, cx_i - radius:cx_i + radius]
+                if orig_roi.shape != (roi_size, roi_size):
+                    npts.append((cx_i, cy_i))
+                    continue
+
+                orig_vals = orig_roi[mask_bool]
+                # Jika pusat asli terang (bulatan kosong), jangan geser ke garis tepi/header
+                if float(np.percentile(orig_vals, 50)) > 205.0:
+                    npts.append((cx_i, cy_i))
+                    continue
+
+                orig_s = 255.0 - float(np.percentile(orig_vals, 40))
+                best = (cx_i, cy_i)
+                best_s = orig_s
+
                 for dy in range(-max_shift, max_shift + 1, 2):
                     for dx in range(-max_shift, max_shift + 1, 2):
-                        nx, ny = int(cx + dx), int(cy + dy)
+                        if dx == 0 and dy == 0:
+                            continue
+                        nx, ny = cx_i + dx, cy_i + dy
                         if nx < radius or ny < radius or nx >= w - radius or ny >= h - radius:
                             continue
-                        x1, y1, x2, y2 = nx - radius, ny - radius, nx + radius, ny + radius
-                        roi = analysis_img[y1:y2, x1:x2]
-                        if roi.size == 0: continue
-                        mask = np.zeros(roi.shape[:2], dtype=np.uint8)
-                        cv2.circle(mask, (roi.shape[1]//2, roi.shape[0]//2), max(2, int(radius*0.6)), 255, -1)
-                        vals = roi[mask>0]
-                        if vals.size == 0: continue
-                        if float(np.std(vals)) < 2 and (np.max(vals)-np.min(vals)) < 3:
-                            # binary-like but use mean
-                            s = float(np.mean(vals))
-                        else:
-                            # grayscale: darker = higher score (invert)
-                            s = 255.0 - float(np.percentile(vals, 40))
-                        if s > best_s:
-                            best_s = s; best = (nx, ny)
+                        roi = analysis_img[ny - radius:ny + radius, nx - radius:nx + radius]
+                        if roi.shape != (roi_size, roi_size):
+                            continue
+                        vals = roi[mask_bool]
+                        # Pastikan minimal 65% inti benar-benar gelap (bukan sekadar menyentuh garis pinggir)
+                        if float(np.percentile(vals, 65)) >= 185.0:
+                            continue
+                        s = 255.0 - float(np.percentile(vals, 40))
+                        if s > best_s + 8.0:
+                            best_s = s
+                            best = (nx, ny)
                 npts.append(best)
             refined[qn] = npts
         return refined
@@ -307,7 +440,8 @@ class OMRPipeline:
                 result.error_message = 'Gagal memuat gambar. Pastikan file JPG/PNG valid.'
                 return result
             quality = self.preprocessor.check_image_quality(img)
-            for w in quality.get('warnings', []): result.warnings.append(str(w))
+            for w in quality.get('warnings', []):
+                result.warnings.append(str(w))
 
             # Preprocess
             result.stage_reached = 'preprocessing'
@@ -329,7 +463,7 @@ class OMRPipeline:
             from modules.perspective_correction import PerspectiveCorrector
             TW, TH = PerspectiveCorrector.TARGET_WIDTH, PerspectiveCorrector.TARGET_HEIGHT
 
-            # Detect: evaluate several candidates and keep the one whose NIM reads best.
+            # Detect: evaluate valid candidates and pick the cleanest alignment.
             result.stage_reached = 'paper_detection'
             chosen = self._pick_detection(prep, layout, TW, TH)
             if chosen is None:
@@ -356,11 +490,9 @@ class OMRPipeline:
                 except Exception as e:
                     result.warnings.append(f"Viz marker: {e}")
 
-            # Warp with the selected mapping
+            # Warp with the selected mapping (use clean gray to avoid double normalization)
             result.stage_reached = 'perspective_correction'
-            warp_src = getattr(prep, "enhanced_gray", None)
-            if warp_src is None:
-                warp_src = prep.gray
+            warp_src = prep.gray
             if M is not None:
                 warped = self._apply_M(warp_src, M, TW, TH)
                 warped_color = self._apply_M(prep.original, M, TW, TH)
@@ -380,7 +512,10 @@ class OMRPipeline:
                     warped_color = None
                 out_size = warp_result.output_size
             else:
-                result.warnings.append("Alignment: marker-calibrated.")
+                if getattr(detection, "method", "") == "registration_markers":
+                    result.warnings.append("Alignment: marker-calibrated.")
+                else:
+                    result.warnings.append("Alignment: paper-contour.")
 
             result.warped = warped
             result.warped_color = warped_color
@@ -402,7 +537,6 @@ class OMRPipeline:
             qmap = {}
             for qn, pts in layout.question_bubble_coords.items():
                 qmap[qn] = [(int(px * sx), int((PDF_H - py) * sy)) for px, py in pts]
-            # local refinement to tolerate layout/warp drift
             qmap = self._refine_centers(analysis_gray, qmap, ans_r, max_shift=max(4, ans_r // 3))
             result.bubble_centers_map = qmap
 
@@ -410,9 +544,7 @@ class OMRPipeline:
             for d in range(4):
                 pts = layout.nim_bubble_coords.get(d, [])
                 nim_centers.append([(int(px * sx), int((PDF_H - py) * sy)) for px, py in pts])
-            # refine NIM
-            nim_ref = {}
-            for d, pts in enumerate(nim_centers): nim_ref[d] = pts
+            nim_ref = {d: pts for d, pts in enumerate(nim_centers)}
             nim_ref = self._refine_centers(analysis_gray, nim_ref, nim_r, max_shift=max(4, nim_r // 3))
             nim_centers = [nim_ref.get(d, nim_centers[d]) for d in range(4)]
             result.nim_bubble_centers = nim_centers
@@ -436,7 +568,8 @@ class OMRPipeline:
             q_readings = []
             for qn in range(1, int(self.template.num_questions) + 1):
                 centers = qmap.get(qn)
-                if not centers: continue
+                if not centers:
+                    continue
                 q_readings.append(self.bubble_detector.analyze_question(
                     analysis_gray, centers, self.template.option_labels, qn, radius=ans_r
                 ))
