@@ -76,8 +76,6 @@ CSS = """
     font-size: 14px !important; color: var(--ink-2) !important; line-height: 1.5 !important;
   }
   .omr-side-template strong { color: var(--ink) !important; font-size: 16px !important; font-weight: 700 !important; }
-  .omr-side-template.omr-side-active { border-left: 3px solid var(--green); padding-left: 10px; }
-  .omr-side-active-label { color: var(--green) !important; font-weight: 600 !important; }
 
   /* Typography */
   h1, h2, h3, h4 { font-family: var(--sans) !important; color: var(--ink) !important;
@@ -134,24 +132,6 @@ CSS = """
   .stDownloadButton > button[kind="primary"] p, .stDownloadButton > button[kind="primary"] span,
   [data-testid="stBaseButton-primary"] p, [data-testid="stBaseButton-primary"] span { color: #fff !important; }
   .stButton > button:disabled { opacity: 0.45 !important; }
-
-  /* Green activation buttons */
-  .stApp [class*="st-key-activate_"] .stButton > button,
-  .stApp [class*="st-key-activate_"] button[kind="primary"],
-  .stApp [class*="st-key-activate_"] button {
-    background: var(--green) !important; border-color: var(--green) !important;
-    color: #fff !important;
-  }
-  .stApp [class*="st-key-activate_"] .stButton > button:hover,
-  .stApp [class*="st-key-activate_"] button[kind="primary"]:hover,
-  .stApp [class*="st-key-activate_"] button:hover {
-    background: #166534 !important; border-color: #166534 !important;
-  }
-  .stApp [class*="st-key-activate_"] button p,
-  .stApp [class*="st-key-activate_"] button span {
-    color: #fff !important;
-  }
-  .stApp [class*="st-key-activate_"] button:disabled { opacity: 0.45 !important; }
 
   /* Inputs, selects, radio */
   .stTextInput > div > div > input, .stTextArea > div > div > textarea,

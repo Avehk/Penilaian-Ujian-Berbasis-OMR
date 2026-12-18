@@ -138,7 +138,7 @@ def show():
 
         a1, a2, a3 = st.columns(3)
         with a1:
-            if st.button("Simpan & Aktifkan", type="primary", width="stretch", disabled=bool(errors), key="activate_template_btn"):
+            if st.button("Simpan & Aktifkan", type="primary", width="stretch", disabled=bool(errors)):
                 _save(title, num_questions, num_options, instructions, ak)
         with a2:
             if st.button("Muat Template Default", width="stretch"):
@@ -172,10 +172,9 @@ def show():
                         cols = st.columns(5)
                         for i, (q, a) in enumerate(sorted(obj.answer_key.items(), key=lambda x: int(x[0]))):
                             cols[i % 5].write(f"**{q}.** {a}")
-                    if st.button("Aktifkan & Simpan", type="primary", key="activate_import_btn"):
+                    if st.button("Aktifkan & Simpan", type="primary"):
                         shell.activate_template(obj)
                         builder.export_to_json(obj)
-                        shell.set_flash(f"Template '{obj.title}' telah diaktifkan.")
                         st.rerun()
             except Exception as exc:
                 st.error(f"Gagal impor: {exc}")
@@ -193,11 +192,10 @@ def show():
                 st.caption(f"ID: {item['id']}")
                 c1, c2, c3 = st.columns(3)
                 with c1:
-                    if st.button("Aktifkan", key=f"activate_saved_{item['id']}", width="stretch"):
+                    if st.button("Aktifkan", key=f"act_{item['id']}", width="stretch"):
                         try:
                             obj = builder.import_from_json(item["filepath"])
                             shell.activate_template(obj)
-                            shell.set_flash(f"Template '{obj.title}' telah diaktifkan.")
                             st.rerun()
                         except Exception as exc:
                             st.error(f"Gagal: {exc}")
@@ -214,8 +212,7 @@ def show():
                     if st.button("Hapus", key=f"del_{item['id']}", width="stretch"):
                         storage.delete_template(item["filepath"])
                         if (st.session_state.get("current_template") or {}).get("id") == item["id"]:
-                            shell.clear_active_template()
-                        shell.set_flash(f"Template '{item['title']}' dihapus.", icon="🗑️")
+                            st.session_state["current_template"] = None
                         st.rerun()
 
 
@@ -231,7 +228,7 @@ def _save(title, nq, no, instr, ak):
             return
         builder.export_to_json(obj)
         shell.activate_template(obj)
-        shell.set_flash(f"Template '{obj.title}' berhasil disimpan dan diaktifkan.")
+        st.success(f"Template {obj.title} disimpan dan diaktifkan.")
         st.rerun()
     except Exception as exc:
         st.error(f"Gagal menyimpan: {exc}")
@@ -242,7 +239,6 @@ def _load_default():
         obj = builder.get_default_template()
         builder.export_to_json(obj)
         shell.activate_template(obj)
-        shell.set_flash(f"Template default '{obj.title}' telah diaktifkan.")
         st.rerun()
     except Exception as exc:
         st.error(f"Gagal memuat default: {exc}")
