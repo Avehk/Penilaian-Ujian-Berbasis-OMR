@@ -1,6 +1,6 @@
 """
 NIM (Student ID) reader module.
-Reads 4-digit NIM where each digit has bubbles 0-9.
+Reads a multi-digit NIM (default 7 digits) where each digit has bubbles 0-9.
 """
 import cv2
 import numpy as np
@@ -22,13 +22,13 @@ class DigitReading:
 @dataclass
 class NIMReading:
     digits: List[DigitReading]
-    nim_string: str  # e.g. "0123" - preserves leading zeros, "????" if failed
+    nim_string: str  # e.g. "2313510" - preserves leading zeros, "???????" if failed
     is_valid: bool
     has_ambiguous: bool
     confidence: float
 
 class NIMReader:
-    NUM_DIGITS = 4
+    NUM_DIGITS = 7
     NUM_OPTIONS = 10  # 0-9
 
     def __init__(self, detector: Optional[BubbleDetector] = None):
@@ -39,11 +39,14 @@ class NIMReader:
                  radius: int = 10) -> NIMReading:
         """
         Read NIM from threshold image.
-        nim_bubble_centers: list of 4 lists, each containing 10 (cx,cy) for digits 0-9
+        nim_bubble_centers: list of digit columns, each containing 10 (cx,cy) for digits 0-9.
+        The number of digit columns may vary (7 by default); it is taken from the
+        supplied centers so legacy or custom layouts stay readable.
         """
         digit_readings = []
+        num_digits = len(nim_bubble_centers) if nim_bubble_centers else self.NUM_DIGITS
 
-        for pos in range(self.NUM_DIGITS):
+        for pos in range(num_digits):
             if pos >= len(nim_bubble_centers):
                 digit_readings.append(DigitReading(pos, None, [], 'blank', 0.0))
                 continue

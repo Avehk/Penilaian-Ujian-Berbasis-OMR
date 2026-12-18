@@ -152,10 +152,11 @@ class OMRPipeline:
         PDF_W, PDF_H = 595.27, 841.89
         sx, sy = w / PDF_W, h / PDF_H
         nim_r = max(4, int(round(float(getattr(layout, "nim_bubble_radius", 7.5)) * sx)))
+        nim_digits = len(layout.nim_bubble_coords)
         nim_centers = [
             [(int(px * sx), int((PDF_H - py) * sy))
              for px, py in layout.nim_bubble_coords.get(d, [])]
-            for d in range(4)
+            for d in range(nim_digits)
         ]
         for shift in range(4):
             M = self._calibrate_from_markers(np.roll(corners, shift, axis=0), layout)
@@ -180,10 +181,11 @@ class OMRPipeline:
         PDF_W, PDF_H = 595.27, 841.89
         sx, sy = w / PDF_W, h / PDF_H
         nim_r = max(4, int(round(float(getattr(layout, "nim_bubble_radius", 7.5)) * sx)))
+        nim_digits = len(layout.nim_bubble_coords)
         nim_centers = [
             [(int(px * sx), int((PDF_H - py) * sy))
              for px, py in layout.nim_bubble_coords.get(d, [])]
-            for d in range(4)
+            for d in range(nim_digits)
         ]
         try:
             analysis = self._enhance_warped_gray(warped)
@@ -407,14 +409,15 @@ class OMRPipeline:
             result.bubble_centers_map = qmap
 
             nim_centers = []
-            for d in range(4):
+            nim_digits = len(layout.nim_bubble_coords)
+            for d in range(nim_digits):
                 pts = layout.nim_bubble_coords.get(d, [])
                 nim_centers.append([(int(px * sx), int((PDF_H - py) * sy)) for px, py in pts])
             # refine NIM
             nim_ref = {}
             for d, pts in enumerate(nim_centers): nim_ref[d] = pts
             nim_ref = self._refine_centers(analysis_gray, nim_ref, nim_r, max_shift=max(4, nim_r // 3))
-            nim_centers = [nim_ref.get(d, nim_centers[d]) for d in range(4)]
+            nim_centers = [nim_ref.get(d, nim_centers[d]) for d in range(nim_digits)]
             result.nim_bubble_centers = nim_centers
 
             if full_visualization:

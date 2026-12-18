@@ -109,7 +109,7 @@ MARKER_INSET = 16.0   # points  (distance from page edge to marker outer corner)
 # NIM (Nomor Induk Mahasiswa / student ID) configuration
 # ---------------------------------------------------------------------------
 
-NIM_NUM_DIGITS = 4
+NIM_NUM_DIGITS = 7
 NIM_OPTIONS = tuple(str(d) for d in range(10))   # ("0", "1", …, "9")
 NIM_DIGIT_H_SPACING = 46.0  # horizontal spacing between digit columns
 NIM_OPTION_V_SPACING = 15.0  # vertical spacing between digit option bubbles
