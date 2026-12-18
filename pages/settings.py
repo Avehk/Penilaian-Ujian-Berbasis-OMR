@@ -109,7 +109,7 @@ Aplikasi web untuk **membuat lembar jawaban ujian pilihan ganda (PDF A4)** dan
 
 ### Fitur
 - Template Builder (judul, jumlah soal, opsi, 1 kunci/soal, import/export JSON)
-- Generator PDF A4: 4 marker registrasi, NIM 7 digit (0–9, leading zero), 3 kolom jawaban
+- Generator PDF A4: 4 marker registrasi, NIM 4 digit (0–9, leading zero), 3 kolom jawaban
 - Scanner/Upload/Kamera + batch processing
 - Pipeline: preprocessing → deteksi marker/kertas → koreksi perspektif → mapping koordinat → baca NIM/jawaban → grading
 - **Deteksi isian bulatan otomatis** (tanpa threshold manual); ganda/ragu tidak ditebak → manual review
