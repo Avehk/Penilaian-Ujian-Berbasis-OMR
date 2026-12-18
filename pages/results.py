@@ -84,7 +84,7 @@ def show():
 
     st.divider()
     st.subheader("Tabel Hasil")
-    filter_label = st.radio(
+    filter_label = st.selectbox(
         "Filter status", ["Semua", "Berhasil", "Gagal", "Perlu ditinjau"], horizontal=True,
     )
     if filter_label == "Berhasil":
