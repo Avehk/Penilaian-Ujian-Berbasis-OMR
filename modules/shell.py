@@ -39,9 +39,45 @@ def go(page_key: str) -> None:
     st.switch_page(f"pages/{page_key}.py")
 
 
+def clear_pdf_state() -> None:
+    """Drop cached PDF bytes so a sheet is regenerated after template changes."""
+    for key in ("last_pdf_bytes", "last_pdf_name", "last_pdf_meta"):
+        st.session_state.pop(key, None)
+
+
+def set_flash(message: str, icon: str = "✅") -> None:
+    """Queue a notification that survives st.rerun()."""
+    st.session_state["_flash"] = {"message": str(message), "icon": icon}
+
+
+def render_flash() -> None:
+    """Show and clear the queued notification."""
+    flash = st.session_state.pop("_flash", None)
+    if not flash:
+        return
+    message = flash.get("message", "")
+    if not message:
+        return
+    icon = flash.get("icon", "✅")
+    st.toast(message, icon=icon)
+    st.success(message, icon=icon)
+
+
+def _apply_template_state(payload: dict) -> None:
+    st.session_state["current_template"] = payload
+    st.session_state["tmpl_title"] = payload.get("title", "")
+    st.session_state["tmpl_num_q"] = payload.get("num_questions", 20)
+    st.session_state["tmpl_num_opt"] = payload.get("num_options", 5)
+    st.session_state["tmpl_instr"] = payload.get("instructions", "")
+    st.session_state["tmpl_answer_key"] = dict(payload.get("answer_key") or {})
+    st.session_state["tmpl_cfg"] = (
+        f"{payload.get('num_questions', 20)}|{payload.get('num_options', 5)}"
+    )
+
+
 def activate_template(obj) -> None:
-    """Activate an ExamTemplate and keep builder form state in sync."""
-    st.session_state["current_template"] = {
+    """Activate an ExamTemplate, persist it, and keep builder state in sync."""
+    payload = {
         "id": obj.id,
         "title": obj.title,
         "num_questions": obj.num_questions,
@@ -52,12 +88,26 @@ def activate_template(obj) -> None:
         "created_at": obj.created_at,
         "schema_version": obj.schema_version,
     }
-    st.session_state["tmpl_title"] = obj.title
-    st.session_state["tmpl_num_q"] = obj.num_questions
-    st.session_state["tmpl_num_opt"] = obj.num_options
-    st.session_state["tmpl_instr"] = obj.instructions
-    st.session_state["tmpl_answer_key"] = dict(obj.answer_key)
-    st.session_state["tmpl_cfg"] = f"{obj.num_questions}|{obj.num_options}"
+    _apply_template_state(payload)
+    clear_pdf_state()
+    try:
+        from modules.storage import StorageManager
+
+        StorageManager().save_active_template(payload)
+    except Exception:
+        pass
+
+
+def clear_active_template() -> None:
+    """Forget the active template both in session and on disk."""
+    st.session_state["current_template"] = None
+    clear_pdf_state()
+    try:
+        from modules.storage import StorageManager
+
+        StorageManager().clear_active_template()
+    except Exception:
+        pass
 
 
 def _template_info():
@@ -75,6 +125,15 @@ def _prepare() -> None:
     for key, value in DEFAULTS.items():
         if key not in st.session_state:
             st.session_state[key] = value
+    if not st.session_state.get("current_template"):
+        try:
+            from modules.storage import StorageManager
+
+            saved = StorageManager().load_active_template()
+            if saved:
+                _apply_template_state(saved)
+        except Exception:
+            pass
     st.session_state.pop("fill_threshold", None)
     ui.apply_global_styles()
 
@@ -95,6 +154,7 @@ def setup_page(active_key: str, show_sidebar_status: bool = True) -> None:
     _prepare()
     if show_sidebar_status:
         ui.render_sidebar_status(_template_info())
+    render_flash()
 
 
 def run_page(

@@ -25,6 +25,7 @@ def _load_default() -> None:
         tmpl = builder.get_default_template()
         builder.export_to_json(tmpl)
         shell.activate_template(tmpl)
+        shell.set_flash(f"Template default '{tmpl.title}' telah diaktifkan.")
         st.rerun()
     except Exception as exc:
         st.error(f"Gagal memuat template: {exc}")

@@ -108,6 +108,7 @@ def _template_switcher(tmpl_dict: dict):
             f"Scan berikutnya memakai {obj.title}."
         )
     shell.activate_template(obj)
+    shell.set_flash(f"Template '{obj.title}' telah diaktifkan.")
     st.session_state.pop("scanner_template_switch", None)
     st.rerun()
 

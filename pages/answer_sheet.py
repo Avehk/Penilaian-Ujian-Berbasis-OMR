@@ -2,6 +2,7 @@
 Answer Sheet Generator page — generate and download printable A4 PDF answer sheets.
 """
 import streamlit as st
+from modules.config import NIM_NUM_DIGITS
 from modules.template_builder import TemplateBuilder
 from modules.pdf_generator import PDFGenerator
 from modules import shell
@@ -69,9 +70,12 @@ def show():
                     "title": tmpl.title,
                     "questions": tmpl.num_questions,
                     "mapped": len(layout.question_bubble_coords),
+                    "nim_digits": NIM_NUM_DIGITS,
                 }
                 st.success(
-                    f"PDF berhasil dibuat ({tmpl.num_questions} soal, {len(layout.question_bubble_coords)} terpetakan)."
+                    f"PDF berhasil dibuat ({tmpl.num_questions} soal, "
+                    f"NIM {NIM_NUM_DIGITS} digit, "
+                    f"{len(layout.question_bubble_coords)} terpetakan)."
                 )
             except Exception as e:
                 st.error(f"Gagal generate PDF: {e}")
@@ -86,7 +90,7 @@ def show():
         st.download_button(
             "Download PDF Lembar Jawaban",
             data=pdf_bytes,
-            file_name=f"lembar_jawaban_{name}.pdf",
+            file_name=f"lembar_jawaban_{name}_NIM{NIM_NUM_DIGITS}.pdf",
             mime="application/pdf",
             type="primary",
             width="stretch",
@@ -114,12 +118,8 @@ def _load_default():
         b = TemplateBuilder()
         t = b.get_default_template()
         b.export_to_json(t)
-        st.session_state["current_template"] = {
-            "id": t.id, "title": t.title, "num_questions": t.num_questions,
-            "num_options": t.num_options, "option_labels": t.option_labels,
-            "answer_key": t.answer_key, "instructions": t.instructions,
-            "created_at": t.created_at, "schema_version": t.schema_version,
-        }
+        shell.activate_template(t)
+        shell.set_flash(f"Template default '{t.title}' telah diaktifkan.")
         st.rerun()
     except Exception as e:
         st.error(f"Gagal: {e}")

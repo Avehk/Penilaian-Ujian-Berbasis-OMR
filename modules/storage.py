@@ -18,6 +18,7 @@ TEMPLATES_DIR = BASE_DIR / 'templates'
 RESULTS_DIR = BASE_DIR / 'results'
 SCANS_DIR = BASE_DIR / 'scans'
 EXPORTS_DIR = BASE_DIR / 'exports'
+ACTIVE_TEMPLATE_FILE = BASE_DIR / 'active_template.json'
 
 
 def ensure_dirs():
@@ -72,6 +73,36 @@ class StorageManager:
         except Exception as e:
             logger.error(f"Failed to delete template: {e}")
             return False
+
+    def save_active_template(self, template_dict: dict) -> None:
+        """Persist the active template so it survives reloads/restarts."""
+        try:
+            BASE_DIR.mkdir(parents=True, exist_ok=True)
+            ACTIVE_TEMPLATE_FILE.write_text(
+                json.dumps(template_dict, indent=2, ensure_ascii=False),
+                encoding='utf-8',
+            )
+        except Exception as e:
+            logger.warning(f"Failed to save active template: {e}")
+
+    def load_active_template(self) -> Optional[dict]:
+        """Load the persisted active template, if any."""
+        try:
+            if not ACTIVE_TEMPLATE_FILE.exists():
+                return None
+            data = json.loads(ACTIVE_TEMPLATE_FILE.read_text(encoding='utf-8'))
+            if isinstance(data, dict) and data.get('title'):
+                return data
+        except Exception as e:
+            logger.warning(f"Failed to load active template: {e}")
+        return None
+
+    def clear_active_template(self) -> None:
+        """Remove the persisted active template marker."""
+        try:
+            ACTIVE_TEMPLATE_FILE.unlink(missing_ok=True)
+        except Exception as e:
+            logger.warning(f"Failed to clear active template: {e}")
 
     # --- Result storage ---
 
