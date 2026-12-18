@@ -33,6 +33,7 @@ class Visualizer:
         bubble_centers_map: Dict[int, List[Tuple[int, int]]],
         radius: int = 10,
         option_labels: List[str] = None,
+        regions: List[Tuple[Tuple[int, int, int, int], str, Tuple[int, int, int]]] = None,
     ) -> np.ndarray:
         if warped_color is None:
             return np.zeros((100, 100, 3), dtype=np.uint8)
@@ -41,6 +42,16 @@ class Visualizer:
             annotated = cv2.cvtColor(annotated, cv2.COLOR_GRAY2BGR)
         option_labels = option_labels or ["A", "B", "C", "D", "E"]
         r = max(3, int(radius))
+
+        # Optional region outlines: blue = NIM area, green = answer area.
+        for (x0, y0, x1, y1), label, color in (regions or []):
+            cv2.rectangle(annotated, (int(x0), int(y0)), (int(x1), int(y1)), color, 2)
+            if label:
+                (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+                ty = max(th + 8, int(y0))
+                cv2.rectangle(annotated, (int(x0), ty - th - 6), (int(x0) + tw + 10, ty), color, -1)
+                cv2.putText(annotated, label, (int(x0) + 5, ty - 5),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
 
         for qr in question_results:
             q_num = qr.question_num
