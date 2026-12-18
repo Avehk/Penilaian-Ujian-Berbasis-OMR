@@ -44,6 +44,10 @@ class AnswerSheetLayout:
     # marker geometry for alignment
     marker_inset: float = MARKER_INSET
     marker_size: float = MARKER_SIZE
+    # visual/algorithmic regions (PDF points, origin bottom-left)
+    nim_region: Optional[Tuple[float, float, float, float]] = None
+    answer_region: Optional[Tuple[float, float, float, float]] = None
+    orientation_anchor: Optional[Tuple[float, float, float, float]] = None
 
 
 class PDFGenerator:
@@ -67,6 +71,16 @@ class PDFGenerator:
     ANS_V_GAP = 23.0
     ANS_COL_HEADER_GAP = 14.0
     QNUM_AREA_W = 24.0
+    ANS_SECTION_GAP = 8.0
+    ANS_SECTION_BAND_H = 18.0
+    ANS_SECTION_AFTER = 8.0
+    ORIGIN_ANCHOR = (40.0, 768.0, 64.0, 13.0)  # x, y, w, h (PDF pts)
+    NIM_COLOR = colors.HexColor("#1E40AF")
+    NIM_FILL = colors.HexColor("#EFF6FF")
+    ANS_COLOR = colors.HexColor("#15803D")
+    ANS_FILL = colors.HexColor("#F0FDF4")
+    NIM_SOLID = colors.HexColor("#1D4ED8")
+    ANS_SOLID = colors.HexColor("#15803D")
 
     def generate_answer_sheet(
         self, template: ExamTemplate, output_path: Optional[str | Path] = None
@@ -78,6 +92,7 @@ class PDFGenerator:
         c.setAuthor("OMR Exam Generator & Auto Grading System")
         self._draw_registration_markers(c)
         self._draw_header(c, template)
+        self._draw_orientation_anchor(c)
         self._draw_nim(c, layout)
         self._draw_questions(c, template, layout)
         self._draw_footer_instructions(c, template)
@@ -98,8 +113,17 @@ class PDFGenerator:
             marker_inset=MARKER_INSET, marker_size=MARKER_SIZE,
         )
         self._compute_markers(layout)
+        self._compute_orientation_anchor(layout)
         self._compute_nim(layout)
         self._compute_questions(layout, template)
+        layout.nim_region = (
+            MARGIN_LEFT, self._nim_bottom_y(), self._usable_w,
+            self._nim_top_y() - self._nim_bottom_y(),
+        )
+        layout.answer_region = (
+            MARGIN_LEFT + 8.0, MARGIN_BOTTOM + 16.0, self._usable_w - 16.0,
+            (self._questions_top_y() + 5.5) - (MARGIN_BOTTOM + 16.0),
+        )
         return layout
 
     @property
@@ -118,8 +142,17 @@ class PDFGenerator:
     def _nim_bottom_y(self) -> float:
         return self._nim_top_y() - self._nim_height()
 
+    def _answer_band_top_y(self) -> float:
+        return self._nim_bottom_y() - self.ANS_SECTION_GAP
+
+    def _answer_band_bottom_y(self) -> float:
+        return self._answer_band_top_y() - self.ANS_SECTION_BAND_H
+
     def _questions_top_y(self) -> float:
-        return self._nim_bottom_y() - 18.0
+        return self._answer_band_bottom_y() - self.ANS_SECTION_AFTER
+
+    def _compute_orientation_anchor(self, layout: AnswerSheetLayout):
+        layout.orientation_anchor = tuple(self.ORIGIN_ANCHOR)
 
     def _compute_markers(self, layout: AnswerSheetLayout):
         s = MARKER_SIZE
@@ -155,6 +188,12 @@ class PDFGenerator:
         col_counts = [base + (1 if i < rem else 0) for i in range(NUM_COLUMNS)]
 
         layout.question_bubble_coords = {}
+        max_rows = max(col_counts) if col_counts else 1
+        v_gap = self.ANS_V_GAP
+        if max_rows > 1:
+            fit_gap = (top - bottom_limit - self.ANS_BUBBLE_R) / float(max_rows - 1)
+            v_gap = min(v_gap, fit_gap)
+        v_gap = max(12.0, v_gap)
         q = 1
         for ci, count in enumerate(col_counts):
             col_left = MARGIN_LEFT + ci * (col_w + COLUMN_H_GAP)
@@ -164,7 +203,7 @@ class PDFGenerator:
             if need > col_w and opts > 1:
                 h_gap = max(18.0, (col_w - self.QNUM_AREA_W - self.ANS_BUBBLE_R * 2) / (opts - 1))
             for r in range(count):
-                cy = top - r * self.ANS_V_GAP
+                cy = top - r * v_gap
                 if cy - self.ANS_BUBBLE_R < bottom_limit:
                     q += (count - r)
                     break
@@ -202,20 +241,42 @@ class PDFGenerator:
         line_y = self._header_bottom_y() + 2
         c.line(MARGIN_LEFT, line_y, PAGE_WIDTH - MARGIN_RIGHT, line_y)
 
+    def _draw_orientation_anchor(self, c: rl_canvas.Canvas):
+        """Small asymmetric 'ATAS' tab (top-left) used to verify page orientation."""
+        x, y, w, h = self.ORIGIN_ANCHOR
+        c.setFillColor(colors.black)
+        c.roundRect(x, y, w, h, 2.0, fill=1, stroke=0)
+        # white upward triangle
+        c.setFillColor(colors.white)
+        p = c.beginPath()
+        tx = x + 7.5
+        ty = y + 3.2
+        p.moveTo(tx + 3.2, ty + 6.8)
+        p.lineTo(tx - 3.2, ty)
+        p.lineTo(tx + 9.6, ty)
+        p.close()
+        c.drawPath(p, fill=1, stroke=0)
+        c.setFont("Helvetica-Bold", 7.0)
+        c.drawString(x + 22, y + 3.6, "ATAS")
+
     def _draw_nim(self, c: rl_canvas.Canvas, layout: AnswerSheetLayout):
         top = self._nim_top_y()
         bottom = self._nim_bottom_y()
-        c.setStrokeColor(colors.HexColor("#9aa4b2"))
-        c.setLineWidth(0.8)
-        c.roundRect(MARGIN_LEFT, bottom, self._usable_w, top - bottom, 6, fill=0, stroke=1)
-        c.setFillColor(colors.black)
-        c.setFont("Helvetica-Bold", self.SECTION_FONT)
-        c.drawString(MARGIN_LEFT + 10, top - 14, f"NIM ({NIM_NUM_DIGITS} digit)")
+        c.setFillColor(self.NIM_FILL)
+        c.setStrokeColor(self.NIM_COLOR)
+        c.setLineWidth(1.1)
+        c.roundRect(MARGIN_LEFT, bottom, self._usable_w, top - bottom, 6, fill=1, stroke=1)
+        # blue left accent bar
+        c.setFillColor(self.NIM_SOLID)
+        c.rect(MARGIN_LEFT + 1.0, bottom + 4.0, 3.0, max(4.0, top - bottom - 8.0), fill=1, stroke=0)
+        c.setFillColor(self.NIM_COLOR)
+        c.setFont("Helvetica-Bold", self.SECTION_FONT + 0.5)
+        c.drawString(MARGIN_LEFT + 12, top - 15, f"BAGIAN 1 - NIM ({NIM_NUM_DIGITS} digit)")
         c.setFont("Helvetica", 7.5)
-        c.setFillColor(colors.HexColor("#555555"))
-        c.drawString(MARGIN_LEFT + 90, top - 14, "Isi satu bulatan per kolom (0-9). Boleh coret tebal / isi penuh.")
-        c.setFillColor(colors.black)
-        c.setFont("Helvetica-Bold", 8)
+        c.setFillColor(colors.HexColor("#1F2937"))
+        c.drawString(MARGIN_LEFT + 140, top - 15, "Isi satu bulatan per kolom (0-9). Bukan area jawaban.")
+        c.setFillColor(self.NIM_COLOR)
+        c.setFont("Helvetica-Bold", 8.5)
         for d, coords in layout.nim_bubble_coords.items():
             if coords:
                 c.drawCentredString(coords[0][0], top - 27, f"D{d+1}")
@@ -223,7 +284,7 @@ class PDFGenerator:
             first = layout.nim_bubble_coords[0]
             label_x = first[0][0] - self.NIM_BUBBLE_R - 12
             c.setFont("Helvetica", 7.5)
-            c.setFillColor(colors.HexColor("#333333"))
+            c.setFillColor(colors.HexColor("#1F2937"))
             for oi, opt in enumerate(NIM_OPTIONS):
                 cy = first[oi][1]
                 c.drawRightString(label_x, cy - 2.8, opt)
@@ -240,15 +301,37 @@ class PDFGenerator:
         base, rem = divmod(n, NUM_COLUMNS)
         col_counts = [base + (1 if i < rem else 0) for i in range(NUM_COLUMNS)]
 
+        # Green section band + tinted answer area (visually distinct from blue NIM block)
+        band_bottom = self._answer_band_bottom_y()
+        c.setFillColor(self.ANS_SOLID)
+        c.roundRect(MARGIN_LEFT, band_bottom, usable, self.ANS_SECTION_BAND_H, 4, fill=1, stroke=0)
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", self.SECTION_FONT)
+        c.drawString(MARGIN_LEFT + 12, band_bottom + 5.0, f"BAGIAN 2 - JAWABAN ({n} soal)")
+        c.setFont("Helvetica", 7.5)
+        c.drawString(MARGIN_LEFT + 188, band_bottom + 5.2, "Hitamkan satu bulatan per nomor. Bukan area NIM.")
+
+        # Keep the tinted box clear of the corner registration markers (markers end at x/y=40).
+        box_x = MARGIN_LEFT + 8.0
+        box_w = usable - 16.0
+        box_bottom = MARGIN_BOTTOM + 16.0
+        box_top = self._questions_top_y() + 5.5
+        c.setFillColor(self.ANS_FILL)
+        c.setStrokeColor(self.ANS_COLOR)
+        c.setLineWidth(1.0)
+        c.roundRect(box_x, box_bottom, box_w, box_top - box_bottom, 6, fill=1, stroke=1)
+        c.setFillColor(self.ANS_SOLID)
+        c.rect(box_x + 1.0, box_bottom + 4.0, 3.0, max(4.0, box_top - box_bottom - 8.0), fill=1, stroke=0)
+
         c.setFont("Helvetica-Bold", 8)
-        c.setFillColor(colors.black)
+        c.setFillColor(self.ANS_COLOR)
         q_start = 1
         for ci, count in enumerate(col_counts):
             if count <= 0:
                 continue
             if q_start in layout.question_bubble_coords:
                 coords = layout.question_bubble_coords[q_start]
-                header_y = coords[0][1] + self.ANS_BUBBLE_R + 5
+                header_y = coords[0][1] + self.ANS_BUBBLE_R + 2.5
                 for oi, (cx, _) in enumerate(coords):
                     if oi < len(labels):
                         c.drawCentredString(cx, header_y, labels[oi])
