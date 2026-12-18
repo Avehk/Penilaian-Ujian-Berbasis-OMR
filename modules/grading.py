@@ -6,7 +6,6 @@ from typing import List, Optional, Dict
 import logging
 from modules.bubble_detection import QuestionReading
 from modules.nim_reader import NIMReading
-from modules.config import NIM_NUM_DIGITS
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +102,7 @@ class Grader:
         max_score = total_q * self.scoring['correct']
         percentage = (total_score / max_score * 100) if max_score > 0 else 0.0
 
-        nim_str = nim_reading.nim_string if nim_reading else '?' * NIM_NUM_DIGITS
+        nim_str = nim_reading.nim_string if nim_reading else '????'
 
         return GradingResult(
             nim=nim_str,

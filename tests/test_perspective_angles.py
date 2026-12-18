@@ -5,7 +5,7 @@ No pytest dependency: run with
     python tests/test_perspective_angles.py
 
 It warps a known good answer sheet across yaw/pitch combinations and reports
-whether the OMR pipeline still reads NIM 2313510.
+whether the OMR pipeline still reads NIM 2301.
 """
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ sys.path.insert(0, str(ROOT))
 from modules.pipeline import OMRPipeline
 from modules.template_builder import TemplateBuilder
 
-SHEET = ROOT / "report_assets" / "sheets" / "peserta_2313510_bersih.jpg"
-EXPECTED_NIM = "2313510"
+SHEET = ROOT / "data" / "scans" / "scan_20261106_193004_peserta_2301_bersih.jpg"
+EXPECTED_NIM = "2301"
 ANGLES = (-30, -15, 0, 15, 30)
 
 
