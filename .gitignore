@@ -13,6 +13,7 @@ env/
 ENV/
 
 # Local app data (generated at runtime, must not be committed)
+data/active_template.json
 data/templates/*
 !data/templates/.gitkeep
 data/results/*

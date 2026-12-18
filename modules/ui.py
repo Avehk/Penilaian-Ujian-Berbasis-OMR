@@ -78,8 +78,14 @@ def render_sidebar_status(info: Optional[Tuple[str, int, int]] = None) -> None:
     if info:
         title, nq, _ = info
         safe = str(title).replace("<", "&lt;").replace(">", "&gt;")
-        body = f"Template aktif<br><strong>{safe}</strong><br>{int(nq)} soal"
+        body = (
+            f'<span class="omr-side-active-label">'
+            f'<span class="omr-dot omr-dot-green"></span>Template aktif</span>'
+            f'<br><strong>{safe}</strong><br>{int(nq)} soal'
+        )
+        css_class = "omr-side-template omr-side-active"
     else:
         body = "Belum ada template aktif"
+        css_class = "omr-side-template"
     with st.sidebar:
-        st.markdown(f'<div class="omr-side-template">{body}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="{css_class}">{body}</div>', unsafe_allow_html=True)

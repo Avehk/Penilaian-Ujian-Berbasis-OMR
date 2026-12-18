@@ -85,14 +85,16 @@ def _settings_tab():
         col_yes, col_no = st.columns(2)
         with col_yes:
             if st.button("Ya, Hapus Sesi", type="primary"):
-                for k in ["grading_results", "current_template", "last_pdf_bytes", "batch_pdf", "last_scan_outputs", "confirm_clear_session"]:
+                for k in ["grading_results", "current_template", "last_pdf_bytes", "last_pdf_name", "last_pdf_meta", "batch_pdf", "last_scan_outputs", "confirm_clear_session"]:
                     st.session_state.pop(k, None)
                 try:
                     from modules.storage import StorageManager
-                    StorageManager().clear_session_data()
+                    store = StorageManager()
+                    store.clear_active_template()
+                    store.clear_session_data()
                 except Exception:
                     pass
-                st.success("Data sesi dihapus.")
+                shell.set_flash("Data sesi dihapus.", icon="🗑️")
                 st.rerun()
         with col_no:
             if st.button("Batal"):
