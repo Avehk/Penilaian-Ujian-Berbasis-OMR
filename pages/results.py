@@ -61,16 +61,26 @@ def show():
     st.warning("Penyimpanan di Streamlit Cloud bersifat sementara. Unduh hasil sebelum keluar.")
     e1, e2, e3 = st.columns(3)
     with e1:
-        st.download_button("Ekspor CSV", data=storage.export_csv(results),
-            file_name=f"hasil_{datetime.now().strftime('%Y%m%d_%H%M')}.csv", mime="text/csv", width="stretch")
+        st.download_button(
+            "Ekspor CSV",
+            data=storage.export_csv(results),
+            file_name=f"hasil_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+            mime="text/csv",
+            width="stretch",
+        )
     with e2:
         # strip large binary fields from JSON export
         slim = []
         for r in results:
             x = {k: v for k, v in r.items() if k not in ("annotated_image_bytes", "viz_stages")}
             slim.append(x)
-        st.download_button("Ekspor JSON", data=storage.export_json(slim),
-            file_name=f"hasil_{datetime.now().strftime('%Y%m%d_%H%M')}.json", mime="application/json", width="stretch")
+        st.download_button(
+            "Ekspor JSON",
+            data=storage.export_json(slim),
+            file_name=f"hasil_{datetime.now().strftime('%Y%m%d_%H%M')}.json",
+            mime="application/json",
+            width="stretch",
+        )
     with e3:
         if st.button("Buat PDF Laporan Kelas", width="stretch", type="primary"):
             try:
@@ -79,13 +89,20 @@ def show():
             except Exception as e:
                 st.error(f"Gagal: {e}")
     if st.session_state.get("batch_pdf"):
-        st.download_button("Ekspor PDF Laporan Kelas", data=st.session_state["batch_pdf"],
-            file_name=f"laporan_kelas_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf", mime="application/pdf", type="primary")
+        st.download_button(
+            "Ekspor PDF Laporan Kelas",
+            data=st.session_state["batch_pdf"],
+            file_name=f"laporan_kelas_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf",
+            mime="application/pdf",
+            type="primary",
+        )
 
     st.divider()
     st.subheader("Tabel Hasil")
-    filter_label = st.selectbox(
-        "Filter status", ["Semua", "Berhasil", "Gagal", "Perlu ditinjau"], horizontal=True,
+    filter_label = st.radio(
+        "Filter status",
+        ["Semua", "Berhasil", "Gagal", "Perlu ditinjau"],
+        horizontal=True,
     )
     if filter_label == "Berhasil":
         shown = successful
@@ -95,22 +112,30 @@ def show():
         shown = needs_review
     else:
         shown = results
-    rows = []
-    for r in shown:
-        rows.append({
-            "File": r.get("source_file", "—"),
-            "NIM": r.get("nim", "—"),
-            "Ujian": r.get("exam_title", "—"),
-            "Benar": r.get("correct", 0), "Salah": r.get("incorrect", 0),
-            "Kosong": r.get("blank", 0), "Ganda": r.get("multiple", 0), "Ragu": r.get("uncertain", 0),
-            "Skor": r.get("score", 0), "%": round(r.get("percentage", 0), 1),
-            "Status": {
-                "success": "Berhasil",
-                "needs_review": "Perlu tinjau",
-                "failed": "Gagal",
-            }.get(r.get("processing_status"), r.get("processing_status", "—")),
-        })
-    st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+
+    if not shown:
+        st.info(f"Tidak ada lembar dengan status **{filter_label}**.")
+    else:
+        rows = []
+        for r in shown:
+            rows.append({
+                "File": r.get("source_file", "—"),
+                "NIM": r.get("nim", "—"),
+                "Ujian": r.get("exam_title", "—"),
+                "Benar": r.get("correct", 0),
+                "Salah": r.get("incorrect", 0),
+                "Kosong": r.get("blank", 0),
+                "Ganda": r.get("multiple", 0),
+                "Ragu": r.get("uncertain", 0),
+                "Skor": r.get("score", 0),
+                "%": round(r.get("percentage", 0), 1),
+                "Status": {
+                    "success": "Berhasil",
+                    "needs_review": "Perlu tinjau",
+                    "failed": "Gagal",
+                }.get(r.get("processing_status"), r.get("processing_status", "—")),
+            })
+        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
 
     st.divider()
     st.subheader("Detail & Koreksi Manual")
@@ -119,7 +144,11 @@ def show():
         status = r.get("processing_status")
         ok = status == "success"
         needs = status == "needs_review"
-        tag = " [perlu tinjau]" if needs or (ok and (r.get("uncertain", 0) > 0 or r.get("multiple", 0) > 0)) else ""
+        tag = (
+            " [perlu tinjau]"
+            if needs or (ok and (r.get("uncertain", 0) > 0 or r.get("multiple", 0) > 0))
+            else ""
+        )
         bad = "TINJAU" if needs else ("OK" if ok else "GAGAL")
         with st.expander(f"{bad} | {r.get('source_file','—')} | NIM {nim} | {r.get('percentage',0):.1f}%{tag}"):
             if needs:
@@ -130,13 +159,21 @@ def show():
                 st.error(r.get("error_message", "Gagal diproses."))
                 continue
             m1, m2, m3, m4, m5 = st.columns(5)
-            m1.metric("Benar", r.get("correct", 0)); m2.metric("Salah", r.get("incorrect", 0))
-            m3.metric("Kosong", r.get("blank", 0)); m4.metric("Ganda/Ragu", r.get("multiple",0)+r.get("uncertain",0))
-            m5.metric("%", f"{r.get('percentage',0):.1f}")
+            m1.metric("Benar", r.get("correct", 0))
+            m2.metric("Salah", r.get("incorrect", 0))
+            m3.metric("Kosong", r.get("blank", 0))
+            m4.metric("Ganda/Ragu", r.get("multiple", 0) + r.get("uncertain", 0))
+            m5.metric("%", f"{r.get('percentage', 0):.1f}")
             ann = r.get("annotated_image_bytes")
             if ann:
                 st.image(ann, caption="Teranotasi", width="stretch")
-                st.download_button("Download anotasi", ann, file_name=f"annotated_{nim}.png", mime="image/png", key=f"ann_{idx}")
+                st.download_button(
+                    "Download anotasi",
+                    ann,
+                    file_name=f"annotated_{nim}.png",
+                    mime="image/png",
+                    key=f"ann_{idx}",
+                )
             qres = r.get("question_results", [])
             if qres:
                 _table(qres)
@@ -148,12 +185,20 @@ def show():
                     st.success(f"Tersimpan: {path}")
                 except Exception as e:
                     st.error(f"Gagal simpan: {e}")
+            pdf_key = f"pdfi_bytes_{idx}"
             if st.button("Generate PDF laporan individu", key=f"pdfi_{idx}"):
                 try:
-                    pdf = report_gen.generate_pdf_report(_to_gr(r))
-                    st.download_button("Download PDF individu", pdf, file_name=f"laporan_{nim}.pdf", mime="application/pdf", key=f"dlpdfi_{idx}")
+                    st.session_state[pdf_key] = report_gen.generate_pdf_report(_to_gr(r))
                 except Exception as e:
                     st.error(f"Gagal: {e}")
+            if st.session_state.get(pdf_key):
+                st.download_button(
+                    "Download PDF individu",
+                    st.session_state[pdf_key],
+                    file_name=f"laporan_{nim}.pdf",
+                    mime="application/pdf",
+                    key=f"dlpdfi_{idx}",
+                )
 
 
 def _table(qres):
@@ -185,7 +230,9 @@ def _corrections(r, qres, idx):
             di = choices.index(cur) if cur in choices else 0
             sel = st.selectbox(
                 f"Soal {qn} | status {q.get('status')} | kunci {q.get('correct_answer')}",
-                choices, index=di, key=f"cs_{idx}_{qn}"
+                choices,
+                index=di,
+                key=f"cs_{idx}_{qn}",
             )
             corr[str(qn)] = None if sel == "(Kosong)" else sel
         if st.button("Terapkan koreksi & hitung ulang", key=f"apply_{idx}", type="primary"):
@@ -206,7 +253,7 @@ def _apply(r, corr):
                 q["original_answer"] = q.get("student_answer")
             q["student_answer"] = corr[k]
             q["manually_corrected"] = True
-            ca = answer_key.get(k, "")
+            ca = answer_key.get(k) or q.get("correct_answer", "")
             if corr[k] is None:
                 q["status"], q["is_correct"] = "blank", False
             elif corr[k] == ca:
@@ -214,32 +261,56 @@ def _apply(r, corr):
             else:
                 q["status"], q["is_correct"] = "incorrect", False
         s = q.get("status")
-        if s == "correct": correct += 1
-        elif s == "incorrect": incorrect += 1
-        elif s == "blank": blank += 1
-        elif s == "multiple": multiple += 1
-        else: uncertain += 1
+        if s == "correct":
+            correct += 1
+        elif s == "incorrect":
+            incorrect += 1
+        elif s == "blank":
+            blank += 1
+        elif s == "multiple":
+            multiple += 1
+        else:
+            uncertain += 1
     total = r.get("total_questions") or len(qres) or 1
-    r.update({"correct": correct, "incorrect": incorrect, "blank": blank, "multiple": multiple, "uncertain": uncertain,
-              "score": float(correct), "percentage": round(correct / total * 100, 2), "question_results": qres})
+    r.update({
+        "correct": correct,
+        "incorrect": incorrect,
+        "blank": blank,
+        "multiple": multiple,
+        "uncertain": uncertain,
+        "score": float(correct),
+        "percentage": round(correct / total * 100, 2),
+        "question_results": qres,
+    })
 
 
 def _to_gr(r):
     qrs = [QuestionResult(
-        question_num=q["question_num"], correct_answer=q["correct_answer"],
-        student_answer=q.get("student_answer"), is_correct=q.get("is_correct", False),
-        status=q.get("status", "blank"), confidence=q.get("confidence", 0.0),
-        fill_densities=[], manually_corrected=q.get("manually_corrected", False),
+        question_num=q["question_num"],
+        correct_answer=q["correct_answer"],
+        student_answer=q.get("student_answer"),
+        is_correct=q.get("is_correct", False),
+        status=q.get("status", "blank"),
+        confidence=q.get("confidence", 0.0),
+        fill_densities=[],
+        manually_corrected=q.get("manually_corrected", False),
         original_answer=q.get("original_answer"),
     ) for q in r.get("question_results", [])]
     return GradingResult(
-        nim=r.get("nim","—"), exam_title=r.get("exam_title","—"),
-        total_questions=r.get("total_questions",0), correct=r.get("correct",0),
-        incorrect=r.get("incorrect",0), blank=r.get("blank",0),
-        multiple=r.get("multiple",0), uncertain=r.get("uncertain",0),
-        score=r.get("score",0.0), percentage=r.get("percentage",0.0),
-        question_results=qrs, processing_status=r.get("processing_status","success"),
+        nim=r.get("nim", "—"),
+        exam_title=r.get("exam_title", "—"),
+        total_questions=r.get("total_questions", 0),
+        correct=r.get("correct", 0),
+        incorrect=r.get("incorrect", 0),
+        blank=r.get("blank", 0),
+        multiple=r.get("multiple", 0),
+        uncertain=r.get("uncertain", 0),
+        score=r.get("score", 0.0),
+        percentage=r.get("percentage", 0.0),
+        question_results=qrs,
+        processing_status=r.get("processing_status", "success"),
     )
+
 
 if __name__ == "__main__":
     shell.run_page("results", show, show_sidebar_status=False)

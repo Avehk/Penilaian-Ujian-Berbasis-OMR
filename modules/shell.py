@@ -7,6 +7,7 @@ works when opened directly (AppTest / Streamlit page routing).
 """
 from __future__ import annotations
 
+import copy
 import importlib
 from pathlib import Path
 from typing import Callable, Optional
@@ -34,9 +35,46 @@ DEFAULTS = {
     "tmpl_answer_key": {},
 }
 
+_FLASH_KEY = "_shell_flash_queue"
+_FLASH_ICONS = {
+    "success": "✅",
+    "info": "ℹ️",
+    "warning": "⚠️",
+    "error": "❌",
+}
+
 
 def go(page_key: str) -> None:
     st.switch_page(f"pages/{page_key}.py")
+
+
+def flash(
+    message: str,
+    kind: str = "success",
+    icon: Optional[str] = None,
+    banner: bool = False,
+) -> None:
+    """Queue a toast (and optional inline banner) that survives st.rerun()."""
+    queue = st.session_state.setdefault(_FLASH_KEY, [])
+    queue.append({
+        "message": message,
+        "kind": kind,
+        "icon": icon or _FLASH_ICONS.get(kind, "✅"),
+        "banner": banner,
+    })
+
+
+def _render_flash() -> None:
+    queue = st.session_state.pop(_FLASH_KEY, [])
+    for item in queue:
+        msg = item.get("message", "")
+        kind = item.get("kind", "success")
+        icon = item.get("icon", "✅")
+        if msg:
+            st.toast(msg, icon=icon)
+            if item.get("banner"):
+                fn = getattr(st, kind, st.info)
+                fn(msg)
 
 
 def activate_template(obj) -> None:
@@ -74,7 +112,7 @@ def _prepare() -> None:
         (ROOT / d).mkdir(parents=True, exist_ok=True)
     for key, value in DEFAULTS.items():
         if key not in st.session_state:
-            st.session_state[key] = value
+            st.session_state[key] = copy.deepcopy(value)
     st.session_state.pop("fill_threshold", None)
     ui.apply_global_styles()
 
@@ -93,6 +131,7 @@ def setup_app() -> None:
 def setup_page(active_key: str, show_sidebar_status: bool = True) -> None:
     """Called by each page: theme, defaults and optional sidebar indicator."""
     _prepare()
+    _render_flash()
     if show_sidebar_status:
         ui.render_sidebar_status(_template_info())
 

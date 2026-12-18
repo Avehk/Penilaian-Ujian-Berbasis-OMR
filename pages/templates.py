@@ -1,6 +1,7 @@
 """Template Builder — staged form, JSON import/export, local templates."""
 import json
 
+import pandas as pd
 import streamlit as st
 
 from modules.config import MAX_QUESTIONS
@@ -10,6 +11,8 @@ from modules import shell
 
 builder = TemplateBuilder()
 storage = StorageManager()
+
+_FORM_WIDGET_KEYS = ("tmpl_title_in", "tmpl_instr_in", "tmpl_nq_in", "tmpl_no_in")
 
 
 def _template_to_dict(t: ExamTemplate) -> dict:
@@ -29,9 +32,35 @@ def _norm_key(ak: dict, nq: int, labels: list) -> dict:
     return out
 
 
+def _bump_editor() -> None:
+    st.session_state["_ak_editor_ver"] = int(st.session_state.get("_ak_editor_ver", 0)) + 1
+
+
+def _sync_form_widgets() -> None:
+    """Force fresh form widgets when a template is loaded/activated."""
+    force = st.session_state.pop("_tmpl_force_sync", False)
+    curr = st.session_state.get("current_template")
+    curr_id = curr.get("id") if isinstance(curr, dict) else None
+
+    if force or (curr_id is not None and st.session_state.get("_tmpl_synced_id") != curr_id):
+        st.session_state["_tmpl_form_ver"] = int(st.session_state.get("_tmpl_form_ver", 0)) + 1
+        _bump_editor()
+        st.session_state["_tmpl_synced_id"] = curr_id
+
+
 def show():
+    _sync_form_widgets()
+
     st.header("Template")
     st.caption("Susun template ujian: identitas, jumlah soal, lalu kunci jawaban.")
+
+    active = st.session_state.get("current_template")
+    if isinstance(active, dict) and active.get("title"):
+        st.caption(
+            f"Template aktif saat ini: **{active['title']}** "
+            f"({active.get('num_questions', 0)} soal · {active.get('num_options', 0)} opsi)"
+        )
+
     tab_new, tab_import, tab_saved = st.tabs(
         ["Buat Template", "Impor JSON", "Template Tersimpan"]
     )
@@ -75,6 +104,8 @@ def show():
                 st.session_state.get("tmpl_answer_key", {}), num_questions, option_labels
             )
             st.session_state["tmpl_cfg"] = cfg
+            _bump_editor()
+
         st.session_state.update({
             "tmpl_title": title, "tmpl_instr": instructions,
             "tmpl_num_q": num_questions, "tmpl_num_opt": num_options,
@@ -86,18 +117,23 @@ def show():
             with b1:
                 fill_v = st.selectbox("Isi semua dengan", option_labels, key="fill_all_v")
             with b2:
-                if st.button("Terapkan ke semua", width="stretch"):
+                if st.button("Terapkan ke semua", width="stretch", key="apply_all_ak"):
                     st.session_state["tmpl_answer_key"] = {
                         str(q): fill_v for q in range(1, num_questions + 1)
                     }
+                    _bump_editor()
+                    shell.flash(
+                        f"Seluruh kunci jawaban ({num_questions} soal) diatur ke '{fill_v}'.",
+                        kind="info",
+                    )
                     st.rerun()
             st.caption("Ubah jawaban per soal pada grid berikut.")
-            import pandas as pd
 
             df = pd.DataFrame({
                 "No": list(range(1, num_questions + 1)),
                 "Jawaban Benar": [ak[str(q)] for q in range(1, num_questions + 1)],
             })
+            editor_ver = int(st.session_state.get("_ak_editor_ver", 0))
             edited = st.data_editor(
                 df, width="stretch", hide_index=True,
                 height=min(420, 48 + 35 * min(num_questions, 12)),
@@ -107,7 +143,7 @@ def show():
                         "Jawaban Benar", options=option_labels, required=True, width="medium"
                     ),
                 },
-                key="ak_editor",
+                key=f"ak_editor_{editor_ver}",
             )
             for _, row in edited.iterrows():
                 ak[str(int(row["No"]))] = row["Jawaban Benar"]
@@ -115,10 +151,11 @@ def show():
 
         with t_preview:
             preview = " ".join(f"{q}:{ak.get(str(q), '-')}" for q in range(1, min(num_questions, 30) + 1))
+            safe_title = str(title).replace("<", "&lt;").replace(">", "&gt;") or "Tanpa judul"
             st.markdown(
                 f"""
                 <div class="omr-panel">
-                  <b>{str(title).replace('<', '&lt;').replace('>', '&gt;') or 'Tanpa judul'}</b><br>
+                  <b>{safe_title}</b><br>
                   <span class="omr-muted">{num_questions} soal · {num_options} opsi ({', '.join(option_labels)})</span>
                   <p class="omr-mono" style="font-size:14px; margin-top:12px;">{preview}</p>
                   <span class="omr-muted">Kunci jawaban (&lt; 30 soal ditampilkan)</span>
@@ -138,10 +175,10 @@ def show():
 
         a1, a2, a3 = st.columns(3)
         with a1:
-            if st.button("Simpan & Aktifkan", type="primary", width="stretch", disabled=bool(errors)):
+            if st.button("Simpan & Aktifkan", type="primary", width="stretch", disabled=bool(errors), key="btn_save_tmpl"):
                 _save(title, num_questions, num_options, instructions, ak)
         with a2:
-            if st.button("Muat Template Default", width="stretch"):
+            if st.button("Muat Template Default", width="stretch", key="btn_load_def"):
                 _load_default()
         with a3:
             export_obj = {
@@ -172,9 +209,15 @@ def show():
                         cols = st.columns(5)
                         for i, (q, a) in enumerate(sorted(obj.answer_key.items(), key=lambda x: int(x[0]))):
                             cols[i % 5].write(f"**{q}.** {a}")
-                    if st.button("Aktifkan & Simpan", type="primary"):
+                    if st.button("Aktifkan & Simpan", type="primary", key="imp_act_save"):
                         shell.activate_template(obj)
                         builder.export_to_json(obj)
+                        st.session_state["_tmpl_force_sync"] = True
+                        shell.flash(
+                            f"Template '{obj.title}' berhasil diimpor dan diaktifkan.",
+                            kind="success",
+                            banner=True,
+                        )
                         st.rerun()
             except Exception as exc:
                 st.error(f"Gagal impor: {exc}")
@@ -196,12 +239,19 @@ def show():
                         try:
                             obj = builder.import_from_json(item["filepath"])
                             shell.activate_template(obj)
+                            st.session_state["_tmpl_force_sync"] = True
+                            shell.flash(
+                                f"Template '{obj.title}' berhasil diaktifkan.",
+                                kind="success",
+                                banner=True,
+                            )
                             st.rerun()
                         except Exception as exc:
                             st.error(f"Gagal: {exc}")
                 with c2:
                     try:
-                        raw = open(item["filepath"], encoding="utf-8").read()
+                        with open(item["filepath"], encoding="utf-8") as f:
+                            raw = f.read()
                         st.download_button(
                             "Unduh", data=raw.encode("utf-8"), file_name=f"{item['id']}.json",
                             mime="application/json", key=f"dl_{item['id']}", width="stretch",
@@ -210,10 +260,19 @@ def show():
                         st.caption("File tidak dapat dibaca.")
                 with c3:
                     if st.button("Hapus", key=f"del_{item['id']}", width="stretch"):
-                        storage.delete_template(item["filepath"])
-                        if (st.session_state.get("current_template") or {}).get("id") == item["id"]:
-                            st.session_state["current_template"] = None
-                        st.rerun()
+                        try:
+                            storage.delete_template(item["filepath"])
+                            if (st.session_state.get("current_template") or {}).get("id") == item["id"]:
+                                st.session_state["current_template"] = None
+                                st.session_state.pop("_tmpl_synced_id", None)
+                            shell.flash(
+                                f"Template '{item['title']}' berhasil dihapus.",
+                                kind="info",
+                                icon="🗑️",
+                            )
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Gagal menghapus: {exc}")
 
 
 def _save(title, nq, no, instr, ak):
@@ -228,7 +287,12 @@ def _save(title, nq, no, instr, ak):
             return
         builder.export_to_json(obj)
         shell.activate_template(obj)
-        st.success(f"Template {obj.title} disimpan dan diaktifkan.")
+        st.session_state["_tmpl_force_sync"] = True
+        shell.flash(
+            f"Template '{obj.title}' berhasil disimpan dan diaktifkan.",
+            kind="success",
+            banner=True,
+        )
         st.rerun()
     except Exception as exc:
         st.error(f"Gagal menyimpan: {exc}")
@@ -239,6 +303,12 @@ def _load_default():
         obj = builder.get_default_template()
         builder.export_to_json(obj)
         shell.activate_template(obj)
+        st.session_state["_tmpl_force_sync"] = True
+        shell.flash(
+            f"Template '{obj.title}' berhasil dimuat dan diaktifkan ({obj.num_questions} soal, {obj.num_options} opsi).",
+            kind="success",
+            banner=True,
+        )
         st.rerun()
     except Exception as exc:
         st.error(f"Gagal memuat default: {exc}")

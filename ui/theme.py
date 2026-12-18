@@ -20,6 +20,7 @@ CSS = """
     --line: #E3E6EB;
     --blue: #1E40AF;
     --blue-hover: #1E3A8A;
+    --blue-active: #172554;
     --nav-active-bg: #EEF2FF;
     --nav-hover-bg: #F3F4F6;
     --green: #15803D;
@@ -50,7 +51,7 @@ CSS = """
     border-radius: 6px !important; color: var(--ink-2) !important;
     font-family: var(--sans) !important; font-size: 18px !important;
     font-weight: 500 !important; text-decoration: none !important;
-    box-shadow: none !important;
+    box-shadow: none !important; transition: background-color 0.15s ease, color 0.15s ease !important;
   }
   [data-testid="stSidebarNavLink"] p, [data-testid="stNavLink"] p {
     font-size: 18px !important; font-weight: 500 !important; margin: 0 !important;
@@ -113,25 +114,95 @@ CSS = """
   }
   hr, [data-testid="stDivider"] { border-color: var(--line) !important; }
 
-  /* Buttons */
+  /* Buttons: base, hover, active, disabled */
   .stButton > button, .stDownloadButton > button, .stLinkButton > a,
   [data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-primary"] {
     min-height: 48px !important; border-radius: 7px !important;
-    border: 1px solid var(--line) !important; background: transparent !important;
+    border: 1px solid var(--line) !important; background: var(--panel) !important;
     color: var(--ink) !important; font-weight: 600 !important; font-size: 17px !important;
-    font-family: var(--sans) !important; box-shadow: none !important;
-    padding: 9px 18px !important;
+    font-family: var(--sans) !important; box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04) !important;
+    padding: 9px 18px !important; cursor: pointer !important;
+    transition: background-color 0.15s ease, border-color 0.15s ease,
+                color 0.15s ease, box-shadow 0.15s ease, transform 0.08s ease !important;
   }
-  .stButton > button:hover, .stDownloadButton > button:hover { border-color: var(--blue) !important; }
+
+  /* Secondary hover & active */
+  .stButton > button:hover:not(:disabled),
+  .stDownloadButton > button:hover:not(:disabled),
+  .stLinkButton > a:hover,
+  [data-testid="stBaseButton-secondary"]:hover:not(:disabled) {
+    background: var(--nav-active-bg) !important;
+    border-color: var(--blue) !important;
+    color: var(--blue) !important;
+    box-shadow: 0 2px 8px rgba(30, 64, 175, 0.14) !important;
+  }
+  .stButton > button:hover:not(:disabled) p,
+  .stButton > button:hover:not(:disabled) span,
+  .stDownloadButton > button:hover:not(:disabled) p,
+  .stDownloadButton > button:hover:not(:disabled) span,
+  [data-testid="stBaseButton-secondary"]:hover:not(:disabled) p,
+  [data-testid="stBaseButton-secondary"]:hover:not(:disabled) span {
+    color: var(--blue) !important;
+  }
+  .stButton > button:active:not(:disabled),
+  .stDownloadButton > button:active:not(:disabled),
+  .stLinkButton > a:active,
+  [data-testid="stBaseButton-secondary"]:active:not(:disabled) {
+    background: #DBEAFE !important;
+    border-color: var(--blue-hover) !important;
+    transform: translateY(1px) scale(0.985) !important;
+    box-shadow: none !important;
+  }
+
+  /* Primary base, hover & active */
   .stButton > button[kind="primary"], .stDownloadButton > button[kind="primary"],
   [data-testid="stBaseButton-primary"] {
-    background: var(--blue) !important; border-color: var(--blue) !important; color: #fff !important;
+    background: var(--blue) !important; border-color: var(--blue) !important;
+    color: #FFFFFF !important; box-shadow: 0 1px 3px rgba(30, 64, 175, 0.20) !important;
   }
-  .stButton > button[kind="primary"]:hover { background: var(--blue-hover) !important; }
+  .stButton > button[kind="primary"]:hover:not(:disabled),
+  .stDownloadButton > button[kind="primary"]:hover:not(:disabled),
+  [data-testid="stBaseButton-primary"]:hover:not(:disabled) {
+    background: var(--blue-hover) !important; border-color: var(--blue-hover) !important;
+    color: #FFFFFF !important; box-shadow: 0 4px 12px rgba(30, 64, 175, 0.28) !important;
+  }
+  .stButton > button[kind="primary"]:active:not(:disabled),
+  .stDownloadButton > button[kind="primary"]:active:not(:disabled),
+  [data-testid="stBaseButton-primary"]:active:not(:disabled) {
+    background: var(--blue-active) !important; border-color: var(--blue-active) !important;
+    transform: translateY(1px) scale(0.985) !important; box-shadow: none !important;
+  }
   .stButton > button[kind="primary"] p, .stButton > button[kind="primary"] span,
+  .stButton > button[kind="primary"]:hover p, .stButton > button[kind="primary"]:hover span,
   .stDownloadButton > button[kind="primary"] p, .stDownloadButton > button[kind="primary"] span,
-  [data-testid="stBaseButton-primary"] p, [data-testid="stBaseButton-primary"] span { color: #fff !important; }
-  .stButton > button:disabled { opacity: 0.45 !important; }
+  .stDownloadButton > button[kind="primary"]:hover p, .stDownloadButton > button[kind="primary"]:hover span,
+  [data-testid="stBaseButton-primary"] p, [data-testid="stBaseButton-primary"] span,
+  [data-testid="stBaseButton-primary"]:hover p, [data-testid="stBaseButton-primary"]:hover span {
+    color: #FFFFFF !important;
+  }
+
+  /* Focus ring & disabled */
+  .stButton > button:focus-visible, .stDownloadButton > button:focus-visible {
+    outline: 2px solid var(--blue) !important; outline-offset: 2px !important;
+  }
+  .stButton > button:disabled, .stDownloadButton > button:disabled,
+  [data-testid="stBaseButton-primary"]:disabled, [data-testid="stBaseButton-secondary"]:disabled {
+    opacity: 0.45 !important; cursor: not-allowed !important;
+    box-shadow: none !important; transform: none !important;
+  }
+
+  /* Toast pop-up notification (shell.flash) */
+  [data-testid="stToast"] {
+    background: var(--panel) !important;
+    border: 1px solid var(--line) !important;
+    border-left: 4px solid var(--green) !important;
+    border-radius: 8px !important;
+    box-shadow: 0 8px 24px rgba(17, 24, 39, 0.14) !important;
+    padding: 14px 18px !important;
+  }
+  [data-testid="stToast"] p, [data-testid="stToast"] div {
+    font-size: 16px !important; font-weight: 500 !important; color: var(--ink) !important;
+  }
 
   /* Inputs, selects, radio */
   .stTextInput > div > div > input, .stTextArea > div > div > textarea,
@@ -166,6 +237,11 @@ CSS = """
     font-size: 17px !important; color: var(--ink-2) !important; font-weight: 600 !important;
     border-bottom: 2px solid transparent !important; background: transparent !important;
     border-radius: 0 !important; padding: 12px 20px !important;
+    transition: color 0.15s ease, border-color 0.15s ease !important;
+  }
+  [data-testid="stTabs"] [data-testid="stTab"]:hover,
+  .stTabs [data-baseweb="tab"]:hover {
+    color: var(--ink) !important;
   }
   [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"],
   .stTabs [data-baseweb="tab"][aria-selected="true"] {
@@ -176,8 +252,8 @@ CSS = """
 
   /* Alerts */
   div[data-testid="stAlert"], [data-testid="stAlertContainer"] {
-    background: transparent !important; border: 1px solid var(--line) !important;
-    border-left: 3px solid var(--line) !important; border-radius: 7px !important;
+    background: var(--panel) !important; border: 1px solid var(--line) !important;
+    border-left: 4px solid var(--line) !important; border-radius: 7px !important;
     box-shadow: none !important;
   }
   div[data-testid="stAlert"] p, [data-testid="stAlertContainer"] p {
