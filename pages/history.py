@@ -93,7 +93,7 @@ def show():
             except Exception:
                 pass
         df_rows.append({
-            "NIM": r.get("nim", "—"),
+            "File": r.get("source_file", "—"),
             "Ujian": r.get("exam_title", "—"),
             "Benar": r.get("correct", 0),
             "Salah": r.get("incorrect", 0),
@@ -115,7 +115,6 @@ def show():
     # --- Individual entries ---
     st.subheader("Detail Per Entri")
     for i, r in enumerate(results):
-        nim = r.get("nim", "—")
         pct = r.get("percentage", 0)
         status = r.get("processing_status", "—")
         label_status = {
@@ -125,7 +124,7 @@ def show():
         }.get(status, status)
 
         with st.expander(
-            f"{label_status} · NIM: **{nim}**  |  {pct:.1f}%  |  {r.get('exam_title', '—')}"
+            f"{label_status} · {r.get('source_file', '—')}  |  {pct:.1f}%  |  {r.get('exam_title', '—')}"
         ):
             if status == "needs_review":
                 st.warning(r.get("error_message", "Lembar perlu ditinjau manual."))

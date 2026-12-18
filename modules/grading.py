@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Dict
 import logging
 from modules.bubble_detection import QuestionReading
-from modules.nim_reader import NIMReading
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +22,6 @@ class QuestionResult:
 
 @dataclass
 class GradingResult:
-    nim: str
     exam_title: str
     total_questions: int
     correct: int
@@ -34,7 +32,6 @@ class GradingResult:
     score: float
     percentage: float
     question_results: List[QuestionResult]
-    nim_reading: Optional[NIMReading] = None
     processing_status: str = 'success'
     error_message: str = ''
     manually_corrected_count: int = 0
@@ -51,7 +48,7 @@ class Grader:
         }
 
     def grade(self, template, question_readings: List[QuestionReading],
-              nim_reading: NIMReading, source_image: str = '') -> GradingResult:
+              source_image: str = '') -> GradingResult:
         """Grade recognized answers against template answer key."""
         answer_key = template.answer_key   # dict: {1: 'A', 2: 'B', ...}
         option_labels = template.option_labels
@@ -102,10 +99,7 @@ class Grader:
         max_score = total_q * self.scoring['correct']
         percentage = (total_score / max_score * 100) if max_score > 0 else 0.0
 
-        nim_str = nim_reading.nim_string if nim_reading else '????'
-
         return GradingResult(
-            nim=nim_str,
             exam_title=template.title,
             total_questions=total_q,
             correct=correct,
@@ -116,7 +110,6 @@ class Grader:
             score=total_score,
             percentage=round(percentage, 2),
             question_results=question_results,
-            nim_reading=nim_reading,
             processing_status='success',
             source_image=source_image
         )

@@ -5,6 +5,7 @@ Robust to small photos, uneven lighting, faint pencil marks, and answer anomalie
 import cv2
 import numpy as np
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional, List, Dict, Tuple
 import logging
 
@@ -15,7 +16,6 @@ logger = logging.getLogger(__name__)
 class PipelineResult:
     success: bool
     grading_result: Optional[object] = None
-    nim_reading: Optional[object] = None
     original: Optional[np.ndarray] = None
     gray: Optional[np.ndarray] = None
     blurred: Optional[np.ndarray] = None
@@ -29,7 +29,6 @@ class PipelineResult:
     annotated: Optional[np.ndarray] = None
     question_readings: List[object] = field(default_factory=list)
     bubble_centers_map: Dict[int, List[Tuple[int, int]]] = field(default_factory=dict)
-    nim_bubble_centers: List[List[Tuple[int, int]]] = field(default_factory=list)
     error_message: str = ''
     warnings: List[str] = field(default_factory=list)
     stage_reached: str = ''
@@ -47,7 +46,6 @@ class OMRPipeline:
         from modules.paper_detection import PaperDetector
         from modules.perspective_correction import PerspectiveCorrector
         from modules.bubble_detection import BubbleDetector
-        from modules.nim_reader import NIMReader
         from modules.grading import Grader
         from modules.visualization import Visualizer
 
@@ -55,7 +53,6 @@ class OMRPipeline:
         self.paper_detector = PaperDetector()
         self.perspective_corrector = PerspectiveCorrector()
         self.bubble_detector = BubbleDetector(fill_threshold=self.fill_threshold)
-        self.nim_reader = NIMReader(detector=self.bubble_detector)
         self.grader = Grader()
         self.visualizer = Visualizer()
 
@@ -118,14 +115,15 @@ class OMRPipeline:
             src = corners.astype(np.float32)
             if src.shape != (4, 2):
                 return None
-            ms = float(marker_size if marker_size is not None else getattr(layout, "marker_size", 22.0))
-            mi = float(getattr(layout, "marker_inset", 18.0))
+            ms = float(marker_size if marker_size is not None else getattr(layout, "marker_size", 30.0))
+            mi = float(getattr(layout, "marker_inset", 16.0))
             # destination marker centers in CANONICAL image coords (origin top-left, A4 target)
             # Use same canonical as PerspectiveCorrector
             from modules.perspective_correction import PerspectiveCorrector
             W, H = PerspectiveCorrector.TARGET_WIDTH, PerspectiveCorrector.TARGET_HEIGHT
             PDF_W, PDF_H = 595.27, 841.89
             sx, sy = W / PDF_W, H / PDF_H
+
             def pdf_marker_center(rect_xy):
                 x, y = rect_xy  # bottom-left of rect in PDF coords
                 cx = x + ms / 2.0
@@ -134,6 +132,7 @@ class OMRPipeline:
                 ix = cx * sx
                 iy = (PDF_H - cy) * sy
                 return [ix, iy]
+
             # layout order stored as [bl, br, tl, tr]
             m = layout.registration_markers
             if not m or len(m) != 4:
@@ -146,55 +145,47 @@ class OMRPipeline:
         except Exception:
             return None
 
-    def _best_marker_mapping(self, corners: np.ndarray, layout, warp_src: np.ndarray, w: int, h: int):
-        """Pick the marker ordering whose NIM reads most confidently."""
-        best_M, best_shift, best_score = None, 0, -1.0
-        PDF_W, PDF_H = 595.27, 841.89
-        sx, sy = w / PDF_W, h / PDF_H
-        nim_r = max(4, int(round(float(getattr(layout, "nim_bubble_radius", 7.5)) * sx)))
-        nim_centers = [
-            [(int(px * sx), int((PDF_H - py) * sy))
-             for px, py in layout.nim_bubble_coords.get(d, [])]
-            for d in range(4)
-        ]
-        for shift in range(4):
-            M = self._calibrate_from_markers(np.roll(corners, shift, axis=0), layout)
-            if M is None:
-                continue
-            warped = self._apply_M(warp_src, M, w, h)
-            if warped is None:
-                continue
-            try:
-                analysis = self._enhance_warped_gray(warped)
-                reading = self.nim_reader.read_nim(analysis, nim_centers, radius=nim_r)
-                valid = sum(1 for d in reading.digits if d.status == "valid")
-                score = valid * 10.0 + float(reading.confidence)
-            except Exception:
-                score = 0.0
-            if score > best_score:
-                best_score, best_M, best_shift = score, M, shift
-        return best_M, best_shift
+    def _bubble_grid_score_for_warp(self, warped: np.ndarray, layout, w: int, h: int) -> float:
+        """Score a candidate warp by how well printed answer rings line up.
 
-    def _nim_score_for_warp(self, warped: np.ndarray, layout, w: int, h: int) -> float:
-        """Higher when NIM digits are read cleanly; used to rank detections."""
-        PDF_W, PDF_H = 595.27, 841.89
-        sx, sy = w / PDF_W, h / PDF_H
-        nim_r = max(4, int(round(float(getattr(layout, "nim_bubble_radius", 7.5)) * sx)))
-        nim_centers = [
-            [(int(px * sx), int((PDF_H - py) * sy))
-             for px, py in layout.nim_bubble_coords.get(d, [])]
-            for d in range(4)
-        ]
+        The full grid of printed bubble outlines is used to rank marker
+        orderings: a correct mapping puts a dark ring at every expected centre,
+        while a rotated/flipped mapping does not.
+        """
+        if warped is None:
+            return 0.0
         try:
             analysis = self._enhance_warped_gray(warped)
-            reading = self.nim_reader.read_nim(analysis, nim_centers, radius=nim_r)
-            valid = sum(1 for d in reading.digits if d.status == "valid")
-            return valid * 10.0 + float(reading.confidence)
+            PDF_W, PDF_H = 595.27, 841.89
+            sx, sy = w / PDF_W, h / PDF_H
+            r = max(4, int(round(float(getattr(layout, "ans_bubble_radius", 9.0)) * sx)))
+            qs = sorted(layout.question_bubble_coords)
+            if not qs:
+                return 0.0
+            step = max(1, len(qs) // 12)
+            pts = []
+            for qn in qs[::step][:12]:
+                for px, py in layout.question_bubble_coords[qn][:3]:
+                    pts.append((int(px * sx), int((PDF_H - py) * sy)))
+            if not pts:
+                return 0.0
+            yy, xx = np.ogrid[-r:r + 1, -r:r + 1]
+            dist = np.sqrt(xx * xx + yy * yy)
+            mask = (dist >= r - 2) & (dist <= r + 2)
+            scores = []
+            for cx, cy in pts:
+                if cx < r or cy < r or cx >= w - r or cy >= h - r:
+                    continue
+                patch = analysis[cy - r:cy + r + 1, cx - r:cx + r + 1]
+                if patch.shape != mask.shape or not patch.size:
+                    continue
+                scores.append(255.0 - float(np.mean(patch[mask])))
+            return float(np.mean(scores)) if scores else 0.0
         except Exception:
             return 0.0
 
     def _pick_detection(self, prep, layout, w: int, h: int):
-        """Choose detection + mapping with the most readable NIM."""
+        """Choose the detection + marker ordering that best aligns the answer grid."""
         detector = self.paper_detector
         candidates = []
         detectors = (
@@ -246,7 +237,7 @@ class OMRPipeline:
                     if warped is None:
                         continue
                     score = (
-                        self._nim_score_for_warp(warped, layout, w, h)
+                        self._bubble_grid_score_for_warp(warped, layout, w, h)
                         + float(getattr(cand_det, "confidence", 0.0)) * 0.5
                         + area_bonus
                     )
@@ -329,7 +320,7 @@ class OMRPipeline:
             from modules.perspective_correction import PerspectiveCorrector
             TW, TH = PerspectiveCorrector.TARGET_WIDTH, PerspectiveCorrector.TARGET_HEIGHT
 
-            # Detect: evaluate several candidates and keep the one whose NIM reads best.
+            # Detect: evaluate several candidates and keep the one whose answer grid aligns best.
             result.stage_reached = 'paper_detection'
             chosen = self._pick_detection(prep, layout, TW, TH)
             if chosen is None:
@@ -397,7 +388,6 @@ class OMRPipeline:
             w_img, h_img = out_size
             sx, sy = w_img / PDF_W, h_img / PDF_H
             ans_r = max(5, int(round(getattr(layout, "ans_bubble_radius", 9.0) * sx)))
-            nim_r = max(4, int(round(getattr(layout, "nim_bubble_radius", 7.5) * sx)))
 
             qmap = {}
             for qn, pts in layout.question_bubble_coords.items():
@@ -406,30 +396,12 @@ class OMRPipeline:
             qmap = self._refine_centers(analysis_gray, qmap, ans_r, max_shift=max(4, ans_r // 3))
             result.bubble_centers_map = qmap
 
-            nim_centers = []
-            for d in range(4):
-                pts = layout.nim_bubble_coords.get(d, [])
-                nim_centers.append([(int(px * sx), int((PDF_H - py) * sy)) for px, py in pts])
-            # refine NIM
-            nim_ref = {}
-            for d, pts in enumerate(nim_centers): nim_ref[d] = pts
-            nim_ref = self._refine_centers(analysis_gray, nim_ref, nim_r, max_shift=max(4, nim_r // 3))
-            nim_centers = [nim_ref.get(d, nim_centers[d]) for d in range(4)]
-            result.nim_bubble_centers = nim_centers
-
             if full_visualization:
                 try:
                     grid_base = result.warped_color if result.warped_color is not None else result.warped
                     result.bubble_grid_img = self.visualizer.draw_bubble_grid(grid_base, qmap, radius=ans_r)
                 except Exception as e:
                     result.warnings.append(f"Viz grid: {e}")
-
-            # NIM (auto) - use grayscale analysis image
-            result.stage_reached = 'nim_recognition'
-            nim_reading = self.nim_reader.read_nim(analysis_gray, nim_centers, radius=nim_r)
-            result.nim_reading = nim_reading
-            if nim_reading and getattr(nim_reading, "has_ambiguous", False):
-                result.warnings.append("NIM ambigu/kosong (tidak ditebak). Periksa manual.")
 
             # Answers (auto)
             result.stage_reached = 'answer_recognition'
@@ -444,7 +416,8 @@ class OMRPipeline:
 
             # Grade
             result.stage_reached = 'grading'
-            grading = self.grader.grade(self.template, q_readings, nim_reading)
+            source = str(image_source) if isinstance(image_source, (str, Path)) else ''
+            grading = self.grader.grade(self.template, q_readings, source_image=source)
             result.grading_result = grading
             flagged = (getattr(grading, "multiple", 0) or 0) + (getattr(grading, "uncertain", 0) or 0)
             if flagged:

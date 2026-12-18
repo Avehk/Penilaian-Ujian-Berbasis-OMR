@@ -4,7 +4,7 @@ Exam Generator & Auto Grading System.
 
 Generates print-ready A4 answer sheets with:
   - 4 registration markers at corners (for alignment)
-  - Student NIM section (exactly 4 digits, bubbles 0-9 per digit)
+  - Hand-written identity boxes for Nama and Kelas (not read by the OMR engine)
   - Answer bubble grid in 3 columns
   - Clean header and instructions
 
@@ -23,9 +23,8 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas as rl_canvas
 
 from modules.config import (
-    COLUMN_H_GAP, MARGIN_BOTTOM, MARGIN_LEFT, MARGIN_RIGHT, MARGIN_TOP,
-    MARKER_INSET, MARKER_SIZE, NIM_NUM_DIGITS, NIM_OPTIONS, NUM_COLUMNS,
-    PAGE_HEIGHT, PAGE_WIDTH,
+    COLUMN_H_GAP, IDENTITY_FIELDS, MARGIN_BOTTOM, MARGIN_LEFT, MARGIN_RIGHT,
+    MARGIN_TOP, MARKER_INSET, MARKER_SIZE, NUM_COLUMNS, PAGE_HEIGHT, PAGE_WIDTH,
 )
 from modules.template_builder import ExamTemplate
 
@@ -35,12 +34,11 @@ class AnswerSheetLayout:
     """Bubble coordinates in ReportLab points (origin bottom-left)."""
     page_width: float = PAGE_WIDTH
     page_height: float = PAGE_HEIGHT
-    nim_bubble_coords: Dict[int, List[Tuple[float, float]]] = field(default_factory=dict)
+    identity_boxes: Dict[str, Tuple[float, float, float, float]] = field(default_factory=dict)
     question_bubble_coords: Dict[int, List[Tuple[float, float]]] = field(default_factory=dict)
     registration_markers: List[Tuple[float, float]] = field(default_factory=list)
     bubble_diameter: float = 18.0
     ans_bubble_radius: float = 9.0
-    nim_bubble_radius: float = 7.5
     # marker geometry for alignment
     marker_inset: float = MARKER_INSET
     marker_size: float = MARKER_SIZE
@@ -55,12 +53,13 @@ class PDFGenerator:
     SECTION_FONT = 9.5
     QNUM_FONT = 8.0
 
-    # Larger bubbles for easier filling and detection (incl. ticks/anomalies)
-    NIM_BUBBLE_R = 7.8
-    NIM_COL_GAP = 54.0
-    NIM_ROW_GAP = 17.5
-    NIM_BLOCK_TOP_PAD = 36.0
-    NIM_BLOCK_BOTTOM_PAD = 12.0
+    # The reserved identity block keeps the answer grid at the same coordinates
+    # as the previous layout, so existing answer-position assumptions hold.
+    IDENTITY_BLOCK_HEIGHT = 221.1
+    IDENTITY_TOP_PAD = 36.0
+    IDENTITY_BOX_H = 58.0
+    IDENTITY_BOX_GAP = 16.0
+    IDENTITY_INSET = 12.0
 
     ANS_BUBBLE_R = 9.5
     ANS_H_GAP = 27.0
@@ -78,7 +77,7 @@ class PDFGenerator:
         c.setAuthor("OMR Exam Generator & Auto Grading System")
         self._draw_registration_markers(c)
         self._draw_header(c, template)
-        self._draw_nim(c, layout)
+        self._draw_identity(c, layout)
         self._draw_questions(c, template, layout)
         self._draw_footer_instructions(c, template)
         c.save()
@@ -94,11 +93,10 @@ class PDFGenerator:
             page_width=PAGE_WIDTH, page_height=PAGE_HEIGHT,
             bubble_diameter=self.ANS_BUBBLE_R * 2,
             ans_bubble_radius=self.ANS_BUBBLE_R,
-            nim_bubble_radius=self.NIM_BUBBLE_R,
             marker_inset=MARKER_INSET, marker_size=MARKER_SIZE,
         )
         self._compute_markers(layout)
-        self._compute_nim(layout)
+        self._compute_identity(layout)
         self._compute_questions(layout, template)
         return layout
 
@@ -109,17 +107,14 @@ class PDFGenerator:
     def _header_bottom_y(self) -> float:
         return PAGE_HEIGHT - MARGIN_TOP - 54.0
 
-    def _nim_top_y(self) -> float:
+    def _identity_top_y(self) -> float:
         return self._header_bottom_y() - 10.0
 
-    def _nim_height(self) -> float:
-        return self.NIM_BLOCK_TOP_PAD + (len(NIM_OPTIONS) - 1) * self.NIM_ROW_GAP + self.NIM_BLOCK_BOTTOM_PAD + self.NIM_BUBBLE_R * 2
-
-    def _nim_bottom_y(self) -> float:
-        return self._nim_top_y() - self._nim_height()
+    def _identity_bottom_y(self) -> float:
+        return self._identity_top_y() - self.IDENTITY_BLOCK_HEIGHT
 
     def _questions_top_y(self) -> float:
-        return self._nim_bottom_y() - 18.0
+        return self._identity_bottom_y() - 18.0
 
     def _compute_markers(self, layout: AnswerSheetLayout):
         s = MARKER_SIZE
@@ -130,19 +125,20 @@ class PDFGenerator:
             (i, PAGE_HEIGHT - i - s), (PAGE_WIDTH - i - s, PAGE_HEIGHT - i - s),
         ]
 
-    def _compute_nim(self, layout: AnswerSheetLayout):
-        top = self._nim_top_y()
-        total_w = (NIM_NUM_DIGITS - 1) * self.NIM_COL_GAP
-        start_x = PAGE_WIDTH / 2 - total_w / 2
-        first_row_cy = top - self.NIM_BLOCK_TOP_PAD
-        layout.nim_bubble_coords = {}
-        for d in range(NIM_NUM_DIGITS):
-            cx = start_x + d * self.NIM_COL_GAP
-            coords = []
-            for oi, _ in enumerate(NIM_OPTIONS):
-                cy = first_row_cy - oi * self.NIM_ROW_GAP
-                coords.append((cx, cy))
-            layout.nim_bubble_coords[d] = coords
+    def _compute_identity(self, layout: AnswerSheetLayout):
+        """Hand-written boxes: Nama (full width) and Kelas (left half)."""
+        x = MARGIN_LEFT + self.IDENTITY_INSET
+        usable = self._usable_w - self.IDENTITY_INSET * 2
+        top = self._identity_top_y()
+        name_bottom = top - self.IDENTITY_TOP_PAD - self.IDENTITY_BOX_H
+        class_bottom = name_bottom - self.IDENTITY_BOX_GAP - self.IDENTITY_BOX_H
+        by_label = {
+            "NAMA": (x, name_bottom, usable, self.IDENTITY_BOX_H),
+            "KELAS": (x, class_bottom, usable * 0.45, self.IDENTITY_BOX_H),
+        }
+        layout.identity_boxes = {
+            label: by_label[label] for label in IDENTITY_FIELDS if label in by_label
+        }
 
     def _compute_questions(self, layout: AnswerSheetLayout, template: ExamTemplate):
         n = max(1, int(template.num_questions))
@@ -202,34 +198,37 @@ class PDFGenerator:
         line_y = self._header_bottom_y() + 2
         c.line(MARGIN_LEFT, line_y, PAGE_WIDTH - MARGIN_RIGHT, line_y)
 
-    def _draw_nim(self, c: rl_canvas.Canvas, layout: AnswerSheetLayout):
-        top = self._nim_top_y()
-        bottom = self._nim_bottom_y()
+    def _draw_identity(self, c: rl_canvas.Canvas, layout: AnswerSheetLayout):
+        top = self._identity_top_y()
+        bottom = self._identity_bottom_y()
         c.setStrokeColor(colors.HexColor("#9aa4b2"))
         c.setLineWidth(0.8)
         c.roundRect(MARGIN_LEFT, bottom, self._usable_w, top - bottom, 6, fill=0, stroke=1)
+
         c.setFillColor(colors.black)
         c.setFont("Helvetica-Bold", self.SECTION_FONT)
-        c.drawString(MARGIN_LEFT + 10, top - 14, "NIM (4 digit)")
+        c.drawString(MARGIN_LEFT + 10, top - 16, "DATA PESERTA")
         c.setFont("Helvetica", 7.5)
         c.setFillColor(colors.HexColor("#555555"))
-        c.drawString(MARGIN_LEFT + 90, top - 14, "Isi satu bulatan per kolom (0-9). Boleh coret tebal / isi penuh.")
-        c.setFillColor(colors.black)
-        c.setFont("Helvetica-Bold", 8)
-        for d, coords in layout.nim_bubble_coords.items():
-            if coords:
-                c.drawCentredString(coords[0][0], top - 27, f"D{d+1}")
-        if layout.nim_bubble_coords:
-            first = layout.nim_bubble_coords[0]
-            label_x = first[0][0] - self.NIM_BUBBLE_R - 12
-            c.setFont("Helvetica", 7.5)
-            c.setFillColor(colors.HexColor("#333333"))
-            for oi, opt in enumerate(NIM_OPTIONS):
-                cy = first[oi][1]
-                c.drawRightString(label_x, cy - 2.8, opt)
-        for _, coords in layout.nim_bubble_coords.items():
-            for (cx, cy) in coords:
-                self._bubble(c, cx, cy, self.NIM_BUBBLE_R)
+        c.drawString(MARGIN_LEFT + 86, top - 16, "Isi kolom di bawah dengan tulisan yang jelas.")
+
+        for label in IDENTITY_FIELDS:
+            box = layout.identity_boxes.get(label)
+            if not box:
+                continue
+            x, y, w, h = box
+            c.setFillColor(colors.white)
+            c.setStrokeColor(colors.HexColor("#7b8794"))
+            c.setLineWidth(0.9)
+            c.rect(x, y, w, h, fill=1, stroke=1)
+            c.setFillColor(colors.HexColor("#1f2937"))
+            c.setFont("Helvetica-Bold", 8)
+            c.drawString(x + 7, y + 8, label)
+
+        c.setFillColor(colors.HexColor("#555555"))
+        c.setFont("Helvetica", 7.5)
+        hint_y = self._identity_bottom_y() + 38.0
+        c.drawString(MARGIN_LEFT + 12, hint_y, "Nama dan kelas tidak dibaca oleh mesin; penilaian hanya pada bulatan jawaban.")
 
     def _draw_questions(self, c: rl_canvas.Canvas, template: ExamTemplate, layout: AnswerSheetLayout):
         n = max(1, int(template.num_questions))

@@ -11,12 +11,12 @@ Semua pemrosesan berjalan **lokal di server Python** — tidak ada API eksternal
 ## Fitur Utama
 
 - **Template Builder**: buat/ubah template ujian (judul, jumlah soal, jumlah opsi A–E, kunci jawaban), validasi, import/export JSON.
-- **PDF Generator**: lembar jawaban A4 dengan 4 marker registrasi sudut berkontras tinggi (30 pt), bagian NIM (4 digit, 0–9), bulatan jawaban 3 kolom, dan koordinat layout yang konsisten dengan engine OMR. Lembar lama dengan marker 22 pt tetap didukung.
+- **PDF Generator**: lembar jawaban A4 dengan 4 marker registrasi sudut berkontras tinggi (30 pt), kotak tulis manual **Nama** dan **Kelas**, bulatan jawaban 3 kolom, dan koordinat layout yang konsisten dengan engine OMR. Lembar lama dengan marker 22 pt tetap didukung.
 - **Scanner / Auto Grading**:
   - Upload gambar (JPG/JPEG/PNG), preview, dan batch processing.
   - Capture dari kamera browser (`st.camera_input`).
   - Mode **Sederhana** atau **Visualisasi Lengkap** (tahap OpenCV nyata).
-- **OMR Engine (OpenCV/NumPy)**: load → preprocessing → deteksi kertas/marker → koreksi perspektif → pemetaan koordinat bulatan → deteksi isian → baca NIM → baca jawaban → grading.
+- **OMR Engine (OpenCV/NumPy)**: load → preprocessing → deteksi kertas/marker → koreksi perspektif → pemetaan koordinat bulatan → deteksi isian → baca jawaban → grading. Nama dan kelas tidak dibaca mesin.
 - **Confidence & Manual Review**: jawaban ganda/kosong/tidak pasti ditandai, dapat dikoreksi manual, skor dihitung ulang (hasil otomatis asli tetap disimpan).
 - **Laporan**: tabel hasil, detail per peserta, ekspor **CSV, JSON, PDF laporan** (individu & batch/kelas), serta gambar lembar teranotasi.
 - **Penyimpanan file-based**: template/hasil JSON lokal (dev). Di Streamlit Cloud bersifat **sementara** (session/ephemeral) — gunakan fitur download untuk menyimpan data.
@@ -40,7 +40,6 @@ project/
 │   ├── paper_detection.py
 │   ├── perspective_correction.py
 │   ├── bubble_detection.py
-│   ├── nim_reader.py
 │   ├── grading.py
 │   ├── visualization.py
 │   ├── report_generator.py
@@ -100,7 +99,7 @@ Setelah berjalan, buka URL yang ditampilkan Streamlit (biasanya `http://localhos
 1. **Dashboard** → buat/import template.
 2. **Template Builder** → isi judul, jumlah soal, opsi, dan **satu kunci jawaban per soal** → simpan/export JSON.
 3. **Generator Lembar Jawaban** → download PDF A4 → cetak.
-4. Peserta mengisi NIM (4 digit, opsi 0–9 per digit, leading zero dipertahankan) dan jawaban (1 pilihan per soal).
+4. Peserta menulis **Nama** dan **Kelas** pada kotak yang disediakan, lalu mengisi jawaban (1 pilihan per soal).
 5. **Auto Grading / Scanner** → pilih template → upload/capture → proses → tinjau jawaban tidak pasti bila ada.
 6. **Hasil & Laporan** → lihat detail → ekspor CSV/JSON/PDF/gambar teranotasi.
 

@@ -95,8 +95,8 @@ MAX_QUESTIONS = 60
 # Header area height (reserved at the top of the answer sheet)
 HEADER_HEIGHT = 62.0  # points
 
-# NIM (student ID) section height
-NIM_SECTION_HEIGHT = 172.0  # points
+# Identity (name / class) section height
+IDENTITY_SECTION_HEIGHT = 172.0  # points
 
 # Instructions section height
 INSTRUCTIONS_HEIGHT = 22.0  # points
@@ -106,13 +106,10 @@ MARKER_SIZE = 30.0    # points  (larger square for reliable corner detection)
 MARKER_INSET = 16.0   # points  (distance from page edge to marker outer corner)
 
 # ---------------------------------------------------------------------------
-# NIM (Nomor Induk Mahasiswa / student ID) configuration
+# Student identity fields (hand-written, not read by the OMR engine)
 # ---------------------------------------------------------------------------
 
-NIM_NUM_DIGITS = 4
-NIM_OPTIONS = tuple(str(d) for d in range(10))   # ("0", "1", …, "9")
-NIM_DIGIT_H_SPACING = 46.0  # horizontal spacing between digit columns
-NIM_OPTION_V_SPACING = 15.0  # vertical spacing between digit option bubbles
+IDENTITY_FIELDS = ("NAMA", "KELAS")
 
 # ---------------------------------------------------------------------------
 # Default scoring rules
