@@ -46,7 +46,7 @@ def show():
         f"""
 - **Kertas**: A4 Portrait (210 × 297 mm)
 - **Marker registrasi**: 4 penanda di sudut untuk deteksi & koreksi perspektif
-- **NIM**: 4 digit, tiap digit opsi 0–9 (isi 1 bulatan per kolom)
+- **NIM**: 7 digit, tiap digit opsi 0–9 (isi 1 bulatan per kolom)
 - **Soal**: {tmpl.num_questions} soal, {tmpl.num_options} opsi ({', '.join(tmpl.option_labels)}), 3 kolom
 - **Bulatan**: ukuran ~5 mm, jarak diperlebar agar mudah diisi & terbaca
 """
@@ -99,7 +99,7 @@ def show():
 1. Gunakan **pensil 2B**. Isi bulatan **penuh & gelap** (bukan centang/silang).
 2. Satu soal = **satu jawaban**. Jika ragu/ganda, hasil akan ditandai untuk ditinjau.
 3. Untuk mengganti jawaban, **hapus bersih** sampai tidak ada bekas.
-4. Isi **NIM 4 digit**: satu kolom = satu digit (0–9).
+4. Isi **NIM 7 digit**: satu kolom = satu digit (0–9).
 5. Jangan melipat, mencoret area marker sudut, atau menutup bulatan.
 """
         )

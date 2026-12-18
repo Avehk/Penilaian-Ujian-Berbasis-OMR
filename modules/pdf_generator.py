@@ -4,7 +4,7 @@ Exam Generator & Auto Grading System.
 
 Generates print-ready A4 answer sheets with:
   - 4 registration markers at corners (for alignment)
-  - Student NIM section (exactly 4 digits, bubbles 0-9 per digit)
+  - Student NIM section (exactly 7 digits, bubbles 0-9 per digit)
   - Answer bubble grid in 3 columns
   - Clean header and instructions
 
@@ -210,7 +210,7 @@ class PDFGenerator:
         c.roundRect(MARGIN_LEFT, bottom, self._usable_w, top - bottom, 6, fill=0, stroke=1)
         c.setFillColor(colors.black)
         c.setFont("Helvetica-Bold", self.SECTION_FONT)
-        c.drawString(MARGIN_LEFT + 10, top - 14, "NIM (4 digit)")
+        c.drawString(MARGIN_LEFT + 10, top - 14, f"NIM ({NIM_NUM_DIGITS} digit)")
         c.setFont("Helvetica", 7.5)
         c.setFillColor(colors.HexColor("#555555"))
         c.drawString(MARGIN_LEFT + 90, top - 14, "Isi satu bulatan per kolom (0-9). Boleh coret tebal / isi penuh.")
