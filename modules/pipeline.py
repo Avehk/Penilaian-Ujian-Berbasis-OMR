@@ -4,7 +4,6 @@ Robust to small photos, uneven lighting, faint pencil marks, and answer anomalie
 """
 import cv2
 import numpy as np
-import math
 from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Tuple
 import logging
@@ -147,41 +146,8 @@ class OMRPipeline:
         except Exception:
             return None
 
-    def _anchor_present_for_warp(self, warped: np.ndarray, layout, w: int, h: int) -> bool:
-        """True when the asymmetric top-left 'ATAS' anchor is visible in the warped page.
-
-        The 4 corner markers are symmetric, so a 90/180-degree rotated capture can be
-        mapped to the canonical page and swap the NIM area with the answer area. The
-        printed anchor exists only at the top-left of the sheet, which makes the
-        correct orientation unambiguous for sheets generated with the new layout.
-        Older sheets without the anchor keep the legacy NIM-based ranking.
-        """
-        anchor = getattr(layout, "orientation_anchor", None)
-        if warped is None or not anchor:
-            return False
-        try:
-            PDF_W, PDF_H = 595.27, 841.89
-            sx, sy = w / PDF_W, h / PDF_H
-            ax, ay, aw, ah = [float(v) for v in anchor]
-            x0 = int(max(0, round(ax * sx)))
-            x1 = int(min(w, round((ax + aw) * sx)))
-            y0 = int(max(0, round((PDF_H - (ay + ah)) * sy)))
-            y1 = int(min(h, round((PDF_H - ay) * sy)))
-            if (x1 - x0) < 4 or (y1 - y0) < 2:
-                return False
-            roi = warped[y0:y1, x0:x1]
-            if roi.size == 0:
-                return False
-            if roi.ndim == 3:
-                roi = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
-            # The anchor tab is mostly solid black; a blank or swapped region is not.
-            dark_ratio = float(np.mean(roi < 160))
-            return dark_ratio >= 0.20
-        except Exception:
-            return False
-
     def _best_marker_mapping(self, corners: np.ndarray, layout, warp_src: np.ndarray, w: int, h: int):
-        """Pick the marker ordering that keeps the anchor upright and NIM readable."""
+        """Pick the marker ordering whose NIM reads most confidently."""
         best_M, best_shift, best_score = None, 0, -1.0
         PDF_W, PDF_H = 595.27, 841.89
         sx, sy = w / PDF_W, h / PDF_H
@@ -199,14 +165,13 @@ class OMRPipeline:
             warped = self._apply_M(warp_src, M, w, h)
             if warped is None:
                 continue
-            anchor_bonus = 100.0 if self._anchor_present_for_warp(warped, layout, w, h) else 0.0
             try:
                 analysis = self._enhance_warped_gray(warped)
                 reading = self.nim_reader.read_nim(analysis, nim_centers, radius=nim_r)
                 valid = sum(1 for d in reading.digits if d.status == "valid")
-                score = anchor_bonus + valid * 10.0 + float(reading.confidence)
+                score = valid * 10.0 + float(reading.confidence)
             except Exception:
-                score = anchor_bonus
+                score = 0.0
             if score > best_score:
                 best_score, best_M, best_shift = score, M, shift
         return best_M, best_shift
@@ -246,7 +211,7 @@ class OMRPipeline:
             except Exception:
                 continue
             if res.success and res.corners is not None:
-                candidates.append((prep, res, 0))
+                candidates.append((prep, res))
         for k in (3, 1, 2):
             alt = self._rotated_prep(prep, k)
             try:
@@ -254,12 +219,12 @@ class OMRPipeline:
             except Exception:
                 continue
             if res.success and res.corners is not None:
-                candidates.append((alt, res, k))
+                candidates.append((alt, res))
 
         dst = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
         best = None
         best_score = -1.0
-        for cand_prep, cand_det, rot_k in candidates:
+        for cand_prep, cand_det in candidates:
             warp_src = getattr(cand_prep, "enhanced_gray", None)
             if warp_src is None:
                 warp_src = cand_prep.gray
@@ -282,40 +247,15 @@ class OMRPipeline:
                     warped = self._apply_M(warp_src, M, w, h)
                     if warped is None:
                         continue
-                    anchor_bonus = 100.0 if self._anchor_present_for_warp(warped, layout, w, h) else 0.0
                     score = (
-                        anchor_bonus
-                        + self._nim_score_for_warp(warped, layout, w, h)
+                        self._nim_score_for_warp(warped, layout, w, h)
                         + float(getattr(cand_det, "confidence", 0.0)) * 0.5
                         + area_bonus
-                        - (2.0 if rot_k else 0.0)  # prefer the unrotated capture on near-ties
                     )
                     if score > best_score:
                         best_score = score
-                        best = (cand_prep, cand_det, M, shift, rot_k)
+                        best = (cand_prep, cand_det, M, shift)
         return best
-
-    @staticmethod
-    def _mapping_rotation_deg(M: Optional[np.ndarray]) -> int:
-        """Nearest 90-degree rotation of the linear part of a 2x3 warp matrix."""
-        if M is None:
-            return 0
-        try:
-            a, b = float(M[0, 0]), float(M[0, 1])
-            c, d = float(M[1, 0]), float(M[1, 1])
-            # Prefer the dominant axis so slight perspective skew stays harmless.
-            if abs(a) + abs(d) >= abs(b) + abs(c):
-                ang = math.degrees(math.atan2(c, a)) if abs(a) >= 1e-9 else (90.0 if c > 0 else -90.0)
-            else:
-                ang = math.degrees(math.atan2(-b, d)) if abs(d) >= 1e-9 else (90.0 if b < 0 else -90.0)
-            return int(round(ang / 90.0) * 90) % 360
-        except Exception:
-            return 0
-
-    @staticmethod
-    def _net_orientation_correction(rot_k: int, M: Optional[np.ndarray]) -> int:
-        """Total CCW rotation applied to the original capture (0/90/180/270)."""
-        return int((int(rot_k) * 90 + OMRPipeline._mapping_rotation_deg(M)) % 360)
 
     def _apply_M(self, img: np.ndarray, M: np.ndarray, w: int, h: int):
         try:
@@ -400,10 +340,9 @@ class OMRPipeline:
                     "Coba foto lebih tegak, terang, dan pastikan keempat marker terlihat."
                 )
                 return result
-            prep, detection, M, shift, rot_k = chosen
-            net_rot = self._net_orientation_correction(rot_k, M)
-            if net_rot:
-                result.warnings.append(f"Orientasi halaman dikoreksi otomatis ({net_rot}°).")
+            prep, detection, M, shift = chosen
+            if shift:
+                result.warnings.append(f"Orientasi halaman dikoreksi otomatis ({shift * 90}°).")
             result.original = prep.original
             result.gray = prep.gray
             result.blurred = prep.blurred
@@ -519,20 +458,8 @@ class OMRPipeline:
             try:
                 ann_base = result.warped_color if result.warped_color is not None else result.warped
                 if ann_base is not None:
-                    regions = []
-                    def _img_box(rect):
-                        rx, ry, rw, rh = [float(v) for v in rect]
-                        return (
-                            int(round(rx * sx)), int(round((PDF_H - (ry + rh)) * sy)),
-                            int(round((rx + rw) * sx)), int(round((PDF_H - ry) * sy)),
-                        )
-                    if getattr(layout, "nim_region", None):
-                        regions.append((_img_box(layout.nim_region), "AREA NIM", (255, 110, 30)))
-                    if getattr(layout, "answer_region", None):
-                        regions.append((_img_box(layout.answer_region), "AREA JAWABAN", (60, 170, 60)))
                     result.annotated = self.visualizer.annotate_answer_sheet(
-                        ann_base, grading.question_results, qmap, radius=ans_r,
-                        option_labels=self.template.option_labels, regions=regions,
+                        ann_base, grading.question_results, qmap, radius=ans_r, option_labels=self.template.option_labels
                     )
             except Exception as e:
                 result.warnings.append(f"Viz anotasi: {e}")
