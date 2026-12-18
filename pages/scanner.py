@@ -288,7 +288,7 @@ def _run_one(img_bytes: bytes, filename: str, tmpl, full_viz: bool) -> dict:
     gr = result.grading_result
     ann_png = visualizer.image_to_bytes(result.annotated, "PNG") if result.annotated is not None else None
     summary = {
-        "nim": gr.nim, "exam_title": gr.exam_title, "total_questions": gr.total_questions,
+        "exam_title": gr.exam_title, "total_questions": gr.total_questions,
         "correct": gr.correct, "incorrect": gr.incorrect, "blank": gr.blank,
         "multiple": gr.multiple, "uncertain": gr.uncertain,
         "score": gr.score, "percentage": gr.percentage, "processing_status": "success",
@@ -323,7 +323,7 @@ def _run_one(img_bytes: bytes, filename: str, tmpl, full_viz: bool) -> dict:
 
 def _fail_summary(title, filename, msg, status="failed"):
     return {
-        "nim": "—", "exam_title": title, "source_file": filename,
+        "exam_title": title, "source_file": filename,
         "processing_status": status, "error_message": msg,
         "timestamp": datetime.now().isoformat(), "correct": 0, "incorrect": 0,
         "blank": 0, "multiple": 0, "uncertain": 0, "score": 0,
@@ -358,7 +358,10 @@ def _render_results(outputs, tmpl):
     tab_sum, tab_stage, tab_review = st.tabs(["Ringkasan", "Tahap PCD", "Review jawaban"])
 
     with tab_sum:
-        st.markdown(f'<div class="omr-nim">NIM {str(s.get("nim", "—"))}</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="omr-file">Lembar: {str(s.get("source_file", "—"))}</div>',
+            unsafe_allow_html=True,
+        )
         c1, c2, c3 = st.columns(3)
         c1.metric("Benar", s.get("correct", 0))
         c2.metric("Salah", s.get("incorrect", 0))
@@ -380,7 +383,7 @@ def _render_results(outputs, tmpl):
                 unsafe_allow_html=True,
             )
             st.download_button(
-                "Download anotasi", ann, file_name=f"annotated_{s.get('nim', 'x')}.png",
+                "Download anotasi", ann, file_name=f"annotated_{s.get('timestamp', '')[:19].replace(':', '-')}.png",
                 mime="image/png", key=f"dl_{s.get('timestamp', '')}",
             )
 

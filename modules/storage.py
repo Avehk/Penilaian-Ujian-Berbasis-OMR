@@ -77,9 +77,8 @@ class StorageManager:
 
     def save_result(self, result_dict: dict) -> str:
         """Save grading result as JSON. Returns filepath."""
-        nim = result_dict.get('nim', 'unknown')
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        fname = f"result_{nim}_{timestamp}.json"
+        fname = f"result_{timestamp}.json"
         fpath = RESULTS_DIR / fname
         with open(fpath, 'w', encoding='utf-8') as f:
             json.dump(result_dict, f, indent=2, ensure_ascii=False, default=str)
@@ -108,10 +107,11 @@ class StorageManager:
             f.write(image_bytes)
         return str(fpath)
 
-    def save_annotated_image(self, image_bytes: bytes, nim: str) -> str:
+    def save_annotated_image(self, image_bytes: bytes, label: str = 'scan') -> str:
         """Save annotated result image."""
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        fname = f"annotated_{nim}_{timestamp}.png"
+        safe = ''.join(c if c.isalnum() or c in ('-', '_') else '_' for c in label)[:20] or 'scan'
+        fname = f"annotated_{safe}_{timestamp}.png"
         fpath = EXPORTS_DIR / fname
         with open(fpath, 'wb') as f:
             f.write(image_bytes)
@@ -124,7 +124,7 @@ class StorageManager:
             return b''
         output = io.StringIO()
         fieldnames = [
-            'nim', 'exam_title', 'correct', 'incorrect', 'blank',
+            'source_file', 'exam_title', 'correct', 'incorrect', 'blank',
             'multiple', 'uncertain', 'score', 'percentage', 'processing_status'
         ]
         writer = csv.DictWriter(output, fieldnames=fieldnames, extrasaction='ignore')

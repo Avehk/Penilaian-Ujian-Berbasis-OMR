@@ -7,7 +7,6 @@ from modules.image_preprocessing import ImagePreprocessor, PreprocessingResult
 from modules.paper_detection import PaperDetector, DetectionResult
 from modules.perspective_correction import PerspectiveCorrector, WarpResult
 from modules.bubble_detection import BubbleDetector, BubbleReading, QuestionReading
-from modules.nim_reader import NIMReader, NIMReading
 from modules.grading import Grader, GradingResult
 from modules.visualization import Visualizer
 from modules.storage import StorageManager
@@ -21,7 +20,6 @@ __all__ = [
     'PaperDetector', 'DetectionResult',
     'PerspectiveCorrector', 'WarpResult',
     'BubbleDetector', 'BubbleReading', 'QuestionReading',
-    'NIMReader', 'NIMReading',
     'Grader', 'GradingResult',
     'Visualizer',
     'StorageManager',

@@ -5,7 +5,7 @@ No pytest dependency: run with
     python tests/test_perspective_angles.py
 
 It warps a known good answer sheet across yaw/pitch combinations and reports
-whether the OMR pipeline still reads NIM 2301.
+whether the OMR pipeline still grades the answers correctly.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from modules.pipeline import OMRPipeline
 from modules.template_builder import TemplateBuilder
 
 SHEET = ROOT / "data" / "scans" / "scan_20261106_193004_peserta_2301_bersih.jpg"
-EXPECTED_NIM = "2301"
+EXPECTED_PERCENTAGE = 100.0
 ANGLES = (-30, -15, 0, 15, 30)
 
 
@@ -86,19 +86,19 @@ def main() -> None:
             if not result.success:
                 failed += 1
                 line.append("FAIL")
-            elif getattr(getattr(result, "grading_result", None), "nim", "") == EXPECTED_NIM:
+            elif abs(float(getattr(getattr(result, "grading_result", None), "percentage", -1)) - EXPECTED_PERCENTAGE) < 0.01:
                 ok += 1
                 line.append("OK")
             else:
                 wrong += 1
-                line.append("NIM?")
+                line.append("SKOR?")
         rows.append((pitch, line))
 
     print("columns yaw:", ANGLES)
     for pitch, line in rows:
         print(f"pitch {pitch:>4}: " + "  ".join(f"{v:>4}" for v in line))
     total = len(ANGLES) ** 2
-    print(f"OK={ok}/{total}  NIM?={wrong}  FAIL={failed}")
+    print(f"OK={ok}/{total}  SKOR?={wrong}  FAIL={failed}")
 
     # Smaller sheet-in-frame variants (phone photo from farther away).
     for fill in (0.50, 0.70):
@@ -113,14 +113,14 @@ def main() -> None:
                 if not result.success:
                     small_fail += 1
                     line.append("FAIL")
-                elif getattr(getattr(result, "grading_result", None), "nim", "") == EXPECTED_NIM:
+                elif abs(float(getattr(getattr(result, "grading_result", None), "percentage", -1)) - EXPECTED_PERCENTAGE) < 0.01:
                     small_ok += 1
                     line.append("OK")
                 else:
                     small_wrong += 1
-                    line.append("NIM?")
+                    line.append("SKOR?")
             print(f"  pitch {pitch:>4}: " + "  ".join(f"{v:>4}" for v in line))
-        print(f"  OK={small_ok}/9  NIM?={small_wrong}  FAIL={small_fail}")
+        print(f"  OK={small_ok}/9  SKOR?={small_wrong}  FAIL={small_fail}")
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ def _settings_tab():
     st.markdown("#### Deteksi Bulatan (Otomatis)")
     st.success(
         "Sistem mendeteksi isian bulatan **secara otomatis** (tanpa threshold manual) "
-        "berdasarkan perbandingan densitas isian per soal/kolom NIM. "
+        "berdasarkan perbandingan densitas isian per soal. "
         "Jawaban ganda/kosong/tidak pasti **tidak ditebak** dan akan ditandai untuk tinjauan manual."
     )
 
@@ -109,9 +109,9 @@ Aplikasi web untuk **membuat lembar jawaban ujian pilihan ganda (PDF A4)** dan
 
 ### Fitur
 - Template Builder (judul, jumlah soal, opsi, 1 kunci/soal, import/export JSON)
-- Generator PDF A4: 4 marker registrasi, NIM 4 digit (0–9, leading zero), 3 kolom jawaban
+- Generator PDF A4: 4 marker registrasi, kotak tulis manual Nama & Kelas, 3 kolom jawaban
 - Scanner/Upload/Kamera + batch processing
-- Pipeline: preprocessing → deteksi marker/kertas → koreksi perspektif → mapping koordinat → baca NIM/jawaban → grading
+- Pipeline: preprocessing → deteksi marker/kertas → koreksi perspektif → mapping koordinat → baca jawaban → grading
 - **Deteksi isian bulatan otomatis** (tanpa threshold manual); ganda/ragu tidak ditebak → manual review
 - Ekspor: CSV, JSON, PDF laporan individu/kelas, gambar teranotasi
 

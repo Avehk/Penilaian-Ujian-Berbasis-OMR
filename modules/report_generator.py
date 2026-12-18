@@ -43,7 +43,7 @@ class ReportGenerator:
         # Student info table
         info_data = [
             ['Mata Ujian:', grading_result.exam_title],
-            ['NIM:', grading_result.nim],
+            ['Sumber:', getattr(grading_result, 'source_image', '-') or '-'],
             ['Tanggal Proses:', datetime.now().strftime('%d %B %Y, %H:%M')],
             ['Status:', grading_result.processing_status.upper()],
         ]
@@ -178,10 +178,10 @@ class ReportGenerator:
             ))
             story.append(Spacer(1, 4 * mm))
 
-            table_data = [['NIM', 'Benar', 'Salah', 'Kosong', 'Skor', 'Persentase', 'Status']]
+            table_data = [['Sumber', 'Benar', 'Salah', 'Kosong', 'Skor', 'Persentase', 'Status']]
             for r in grading_results:
                 table_data.append([
-                    r.get('nim', '-'),
+                    r.get('source_file', '-'),
                     str(r.get('correct', 0)),
                     str(r.get('incorrect', 0)),
                     str(r.get('blank', 0)),

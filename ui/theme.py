@@ -93,8 +93,8 @@ CSS = """
   [data-testid="stWidgetLabel"] p, label {
     font-size: 16.5px !important; font-weight: 500 !important; color: var(--ink) !important;
   }
-  code, pre, kbd, .omr-mono, .omr-nim, .omr-num { font-family: var(--mono) !important; }
-  .omr-nim { font-size: 32px !important; font-weight: 700 !important; letter-spacing: 0.02em !important; }
+  code, pre, kbd, .omr-mono, .omr-file, .omr-num { font-family: var(--mono) !important; }
+  .omr-file { font-size: 18px !important; font-weight: 600 !important; color: var(--ink) !important; }
   .omr-num { font-variant-numeric: tabular-nums !important; text-align: right !important; }
 
   /* Panels & metrics */

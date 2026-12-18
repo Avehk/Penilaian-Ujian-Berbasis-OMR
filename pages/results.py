@@ -99,7 +99,6 @@ def show():
     for r in shown:
         rows.append({
             "File": r.get("source_file", "—"),
-            "NIM": r.get("nim", "—"),
             "Ujian": r.get("exam_title", "—"),
             "Benar": r.get("correct", 0), "Salah": r.get("incorrect", 0),
             "Kosong": r.get("blank", 0), "Ganda": r.get("multiple", 0), "Ragu": r.get("uncertain", 0),
@@ -115,13 +114,12 @@ def show():
     st.divider()
     st.subheader("Detail & Koreksi Manual")
     for idx, r in enumerate(results):
-        nim = r.get("nim", "—")
         status = r.get("processing_status")
         ok = status == "success"
         needs = status == "needs_review"
         tag = " [perlu tinjau]" if needs or (ok and (r.get("uncertain", 0) > 0 or r.get("multiple", 0) > 0)) else ""
         bad = "TINJAU" if needs else ("OK" if ok else "GAGAL")
-        with st.expander(f"{bad} | {r.get('source_file','—')} | NIM {nim} | {r.get('percentage',0):.1f}%{tag}"):
+        with st.expander(f"{bad} | {r.get('source_file','—')} | {r.get('percentage',0):.1f}%{tag}"):
             if needs:
                 st.warning(r.get("error_message", "Lembar perlu ditinjau manual."))
                 for w in r.get("warnings", []):
@@ -136,7 +134,7 @@ def show():
             ann = r.get("annotated_image_bytes")
             if ann:
                 st.image(ann, caption="Teranotasi", width="stretch")
-                st.download_button("Download anotasi", ann, file_name=f"annotated_{nim}.png", mime="image/png", key=f"ann_{idx}")
+                st.download_button("Download anotasi", ann, file_name=f"annotated_{idx + 1}.png", mime="image/png", key=f"ann_{idx}")
             qres = r.get("question_results", [])
             if qres:
                 _table(qres)
@@ -151,7 +149,7 @@ def show():
             if st.button("Generate PDF laporan individu", key=f"pdfi_{idx}"):
                 try:
                     pdf = report_gen.generate_pdf_report(_to_gr(r))
-                    st.download_button("Download PDF individu", pdf, file_name=f"laporan_{nim}.pdf", mime="application/pdf", key=f"dlpdfi_{idx}")
+                    st.download_button("Download PDF individu", pdf, file_name=f"laporan_{idx + 1}.pdf", mime="application/pdf", key=f"dlpdfi_{idx}")
                 except Exception as e:
                     st.error(f"Gagal: {e}")
 
@@ -233,7 +231,7 @@ def _to_gr(r):
         original_answer=q.get("original_answer"),
     ) for q in r.get("question_results", [])]
     return GradingResult(
-        nim=r.get("nim","—"), exam_title=r.get("exam_title","—"),
+        exam_title=r.get("exam_title","—"),
         total_questions=r.get("total_questions",0), correct=r.get("correct",0),
         incorrect=r.get("incorrect",0), blank=r.get("blank",0),
         multiple=r.get("multiple",0), uncertain=r.get("uncertain",0),
