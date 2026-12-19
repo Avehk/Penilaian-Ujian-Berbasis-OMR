@@ -96,7 +96,7 @@ MAX_QUESTIONS = 60
 HEADER_HEIGHT = 62.0  # points
 
 # Identity (name / class) section height
-IDENTITY_SECTION_HEIGHT = 221.1  # points (reserved block above the answer grid)
+IDENTITY_SECTION_HEIGHT = 110.0  # points (reserved block above the answer grid)
 
 # Instructions section height
 INSTRUCTIONS_HEIGHT = 22.0  # points

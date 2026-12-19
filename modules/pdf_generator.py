@@ -56,13 +56,14 @@ class PDFGenerator:
     # Compact identity panel: Nama and Kelas sit side by side so neither box
     # wastes a full row of handwritten space. The reserved block height keeps
     # the answer grid at a position that calibrates reliably from the markers.
-    IDENTITY_BLOCK_HEIGHT = 221.1
-    # The visible border only wraps the label and the two 36 pt boxes; the rest
-    # of the reserved block stays empty so the answer grid keeps its coordinates.
-    # Centering the panel in that block avoids a large empty band below it.
-    IDENTITY_PANEL_HEIGHT = 84.0
-    IDENTITY_PANEL_OFFSET = 68.0
-    IDENTITY_TOP_PAD = 34.0
+    IDENTITY_BLOCK_HEIGHT = 110.0
+    # The visible border hugs the label and the two 36 pt boxes, sits just below
+    # the header, and the answer grid rises with it. Grading derives bubble
+    # positions from this layout, so generated sheets and scans stay in sync.
+    IDENTITY_PANEL_HEIGHT = 74.0
+    IDENTITY_PANEL_OFFSET = 12.0
+    IDENTITY_PANEL_INSET = 6.0
+    IDENTITY_TOP_PAD = 28.0
     IDENTITY_BOX_H = 36.0
     IDENTITY_BOX_GAP = 16.0
     IDENTITY_INSET = 12.0
@@ -213,15 +214,18 @@ class PDFGenerator:
         panel_bottom = top - self.IDENTITY_PANEL_HEIGHT
         c.setStrokeColor(colors.HexColor("#9aa4b2"))
         c.setLineWidth(0.8)
-        c.roundRect(MARGIN_LEFT, panel_bottom, self._usable_w,
+        panel_x = MARGIN_LEFT + self.IDENTITY_PANEL_INSET
+        c.roundRect(panel_x, panel_bottom,
+                    self._usable_w - self.IDENTITY_PANEL_INSET * 2,
                     self.IDENTITY_PANEL_HEIGHT, 6, fill=0, stroke=1)
 
         c.setFillColor(colors.black)
         c.setFont("Helvetica-Bold", self.SECTION_FONT)
-        c.drawString(MARGIN_LEFT + 10, top - 16, "DATA PESERTA")
+        label_x = MARGIN_LEFT + self.IDENTITY_PANEL_INSET + 10
+        c.drawString(label_x, top - 16, "DATA PESERTA")
         c.setFont("Helvetica", 7.5)
         c.setFillColor(colors.HexColor("#555555"))
-        c.drawString(MARGIN_LEFT + 86, top - 16, "Isi kolom di bawah dengan tulisan yang jelas.")
+        c.drawString(label_x + 76, top - 16, "Isi kolom di bawah dengan tulisan yang jelas.")
 
         for label in IDENTITY_FIELDS:
             box = layout.identity_boxes.get(label)
