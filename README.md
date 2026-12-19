@@ -15,6 +15,7 @@ Semua pemrosesan berjalan **lokal di server Python** — tidak ada API eksternal
 - **Scanner / Auto Grading**:
   - Upload gambar (JPG/JPEG/PNG), preview, dan batch processing.
   - Capture dari kamera browser (`st.camera_input`).
+  - **Live Scan**: kamera real-time via WebRTC; lembar dipindai otomatis saat 4 marker stabil, dengan tombol `Scan Sekarang` sebagai cadangan. Hasil baru disimpan setelah dikonfirmasi.
   - Mode **Sederhana** atau **Visualisasi Lengkap** (tahap OpenCV nyata).
 - **OMR Engine (OpenCV/NumPy)**: load → preprocessing → deteksi kertas/marker → koreksi perspektif → pemetaan koordinat bulatan → deteksi isian → baca jawaban → grading.
 - **Confidence & Manual Review**: jawaban ganda/kosong/tidak pasti ditandai, dapat dikoreksi manual, skor dihitung ulang (hasil otomatis asli tetap disimpan).
@@ -44,7 +45,8 @@ project/
 │   ├── visualization.py
 │   ├── report_generator.py
 │   ├── storage.py
-│   └── pipeline.py
+│   ├── pipeline.py
+│   └── live_scan.py             (kamera real-time + marker gate + worker thread)
 ├── pages/
 │   ├── dashboard.py          (juga bisa dibuka lewat dropdown "Pages")
 │   ├── templates.py
@@ -66,8 +68,8 @@ project/
 
 - Python 3.9+ (disarankan 3.10/3.11)
 - Dependensi ada di `requirements.txt`:
-  - `streamlit`, `opencv-python-headless`, `numpy`, `Pillow`, `reportlab`, `pandas`, `matplotlib`
-  - `streamlit-webrtc`, `av` (opsional, untuk komponen kamera tambahan; aplikasi juga mendukung `st.camera_input` bawaan)
+  - `streamlit`, `streamlit-webrtc`, `opencv-python-headless`, `numpy`, `Pillow`, `reportlab`, `pandas`, `matplotlib`
+  - `streamlit-webrtc` dipakai Live Scan; `aiortc` dan `av` terpasang otomatis sebagai dependensinya. Upload dan `st.camera_input` tetap berfungsi tanpa WebRTC.
 
 ---
 
@@ -87,7 +89,8 @@ Setelah berjalan, buka URL yang ditampilkan Streamlit (biasanya `http://localhos
 - Fitur kamera menggunakan input kamera browser. Browser akan meminta **izin akses kamera**.
 - `st.camera_input` mengambil **satu foto jepretan**, bukan scan video berkelanjutan. Resolusi ditentukan browser, sehingga foto HD yang di-upload biasanya lebih akurat.
 - Sebelum memproses, aplikasi menampilkan **pra-cek kualitas** (ketajaman, pencahayaan, resolusi) beserta saran dan tombol ambil ulang.
-- Untuk akses kamera yang stabil, gunakan konteks aman (HTTPS) di deployment; di lokal biasanya `localhost` diperbolehkan oleh browser.
+- **Live Scan** memakai WebRTC: preview kamera berjalan terus, tetapi tiap lembar hanya diproses sekali setelah 4 marker stabil ±1 detik. Proses OMR berjalan di thread terpisah agar preview tidak beku. Tekan **Simpan hasil** untuk memasukkannya ke daftar hasil.
+- Kamera browser hanya bisa diakses dari konteks aman: `localhost` diperbolehkan, tetapi akses dari HP/IP LAN memerlukan **HTTPS** (mis. tunnel atau Streamlit Cloud). Streamlit Cloud kadang memerlukan **TURN server** agar WebRTC tersambung; mode Kamera tetap tersedia sebagai cadangan.
 
 ### Format Gambar yang Didukung
 - Upload: **JPG, JPEG, PNG**
@@ -100,7 +103,7 @@ Setelah berjalan, buka URL yang ditampilkan Streamlit (biasanya `http://localhos
 2. **Template Builder** → isi judul, jumlah soal, opsi, dan **satu kunci jawaban per soal** → simpan/export JSON.
 3. **Generator Lembar Jawaban** → download PDF A4 → cetak.
 4. Peserta menulis **Nama** dan **Kelas** pada kotak yang disediakan, lalu mengisi jawaban (1 pilihan per soal).
-5. **Auto Grading / Scanner** → pilih template → upload/capture → proses → tinjau jawaban tidak pasti bila ada.
+5. **Auto Grading / Scanner** → pilih template → **Unggah**, **Kamera**, atau **Live Scan** → proses → simpan hasil → tinjau jawaban tidak pasti bila ada.
 6. **Hasil & Laporan** → lihat detail → ekspor CSV/JSON/PDF/gambar teranotasi.
 
 ---
