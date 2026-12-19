@@ -16,7 +16,7 @@ Semua pemrosesan berjalan **lokal di server Python** — tidak ada API eksternal
   - Upload gambar (JPG/JPEG/PNG), preview, dan batch processing.
   - Capture dari kamera browser (`st.camera_input`).
   - Mode **Sederhana** atau **Visualisasi Lengkap** (tahap OpenCV nyata).
-- **OMR Engine (OpenCV/NumPy)**: load → preprocessing → deteksi kertas/marker → koreksi perspektif → pemetaan koordinat bulatan → deteksi isian → baca jawaban → grading. Nama dan kelas tidak dibaca mesin.
+- **OMR Engine (OpenCV/NumPy)**: load → preprocessing → deteksi kertas/marker → koreksi perspektif → pemetaan koordinat bulatan → deteksi isian → baca jawaban → grading.
 - **Confidence & Manual Review**: jawaban ganda/kosong/tidak pasti ditandai, dapat dikoreksi manual, skor dihitung ulang (hasil otomatis asli tetap disimpan).
 - **Laporan**: tabel hasil, detail per peserta, ekspor **CSV, JSON, PDF laporan** (individu & batch/kelas), serta gambar lembar teranotasi.
 - **Penyimpanan file-based**: template/hasil JSON lokal (dev). Di Streamlit Cloud bersifat **sementara** (session/ephemeral) — gunakan fitur download untuk menyimpan data.

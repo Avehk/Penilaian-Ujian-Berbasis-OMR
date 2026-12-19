@@ -46,7 +46,7 @@ def show():
         f"""
 - **Kertas**: A4 Portrait (210 × 297 mm)
 - **Marker registrasi**: 4 penanda di sudut untuk deteksi & koreksi perspektif
-- **Data peserta**: kotak tulis manual untuk **Nama** dan **Kelas** (tidak dibaca mesin)
+- **Data peserta**: kotak tulis untuk **Nama** dan **Kelas**
 - **Soal**: {tmpl.num_questions} soal, {tmpl.num_options} opsi ({', '.join(tmpl.option_labels)}), 3 kolom
 - **Bulatan**: ukuran ~5 mm, jarak diperlebar agar mudah diisi & terbaca
 """
@@ -99,7 +99,7 @@ def show():
 1. Gunakan **pensil 2B**. Isi bulatan **penuh & gelap** (bukan centang/silang).
 2. Satu soal = **satu jawaban**. Jika ragu/ganda, hasil akan ditandai untuk ditinjau.
 3. Untuk mengganti jawaban, **hapus bersih** sampai tidak ada bekas.
-4. Isi kotak **Nama** dan **Kelas** dengan tulisan yang jelas; keduanya tidak dinilai otomatis.
+4. Isi kotak **Nama** dan **Kelas** dengan tulisan yang jelas.
 5. Jangan melipat, mencoret area marker sudut, atau menutup bulatan.
 """
         )
