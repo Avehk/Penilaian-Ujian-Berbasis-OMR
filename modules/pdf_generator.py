@@ -57,7 +57,11 @@ class PDFGenerator:
     # wastes a full row of handwritten space. The reserved block height keeps
     # the answer grid at a position that calibrates reliably from the markers.
     IDENTITY_BLOCK_HEIGHT = 221.1
-    IDENTITY_PANEL_HEIGHT = 160.0
+    # The visible border only wraps the label and the two 36 pt boxes; the rest
+    # of the reserved block stays empty so the answer grid keeps its coordinates.
+    # Centering the panel in that block avoids a large empty band below it.
+    IDENTITY_PANEL_HEIGHT = 84.0
+    IDENTITY_PANEL_OFFSET = 68.0
     IDENTITY_TOP_PAD = 34.0
     IDENTITY_BOX_H = 36.0
     IDENTITY_BOX_GAP = 16.0
@@ -112,6 +116,9 @@ class PDFGenerator:
     def _identity_top_y(self) -> float:
         return self._header_bottom_y() - 10.0
 
+    def _identity_panel_top_y(self) -> float:
+        return self._identity_top_y() - self.IDENTITY_PANEL_OFFSET
+
     def _identity_bottom_y(self) -> float:
         return self._identity_top_y() - self.IDENTITY_BLOCK_HEIGHT
 
@@ -131,7 +138,7 @@ class PDFGenerator:
         """Hand-written boxes: Nama and Kelas side by side in one compact row."""
         x = MARGIN_LEFT + self.IDENTITY_INSET
         usable = self._usable_w - self.IDENTITY_INSET * 2
-        bottom = self._identity_top_y() - self.IDENTITY_TOP_PAD - self.IDENTITY_BOX_H
+        bottom = self._identity_panel_top_y() - self.IDENTITY_TOP_PAD - self.IDENTITY_BOX_H
         name_w = usable * 0.62
         class_x = x + name_w + self.IDENTITY_BOX_GAP
         class_w = usable - name_w - self.IDENTITY_BOX_GAP
@@ -202,7 +209,7 @@ class PDFGenerator:
         c.line(MARGIN_LEFT, line_y, PAGE_WIDTH - MARGIN_RIGHT, line_y)
 
     def _draw_identity(self, c: rl_canvas.Canvas, layout: AnswerSheetLayout):
-        top = self._identity_top_y()
+        top = self._identity_panel_top_y()
         panel_bottom = top - self.IDENTITY_PANEL_HEIGHT
         c.setStrokeColor(colors.HexColor("#9aa4b2"))
         c.setLineWidth(0.8)
