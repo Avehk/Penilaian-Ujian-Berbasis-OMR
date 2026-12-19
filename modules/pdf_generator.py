@@ -4,7 +4,7 @@ Exam Generator & Auto Grading System.
 
 Generates print-ready A4 answer sheets with:
   - 4 registration markers at corners (for alignment)
-  - Hand-written identity boxes for Nama and Kelas (not read by the OMR engine)
+  - Compact hand-written identity boxes for Nama and Kelas
   - Answer bubble grid in 3 columns
   - Clean header and instructions
 
@@ -53,11 +53,13 @@ class PDFGenerator:
     SECTION_FONT = 9.5
     QNUM_FONT = 8.0
 
-    # The reserved identity block keeps the answer grid at the same coordinates
-    # as the previous layout, so existing answer-position assumptions hold.
+    # Compact identity panel: Nama and Kelas sit side by side so neither box
+    # wastes a full row of handwritten space. The reserved block height keeps
+    # the answer grid at a position that calibrates reliably from the markers.
     IDENTITY_BLOCK_HEIGHT = 221.1
-    IDENTITY_TOP_PAD = 36.0
-    IDENTITY_BOX_H = 58.0
+    IDENTITY_PANEL_HEIGHT = 160.0
+    IDENTITY_TOP_PAD = 34.0
+    IDENTITY_BOX_H = 36.0
     IDENTITY_BOX_GAP = 16.0
     IDENTITY_INSET = 12.0
 
@@ -126,15 +128,16 @@ class PDFGenerator:
         ]
 
     def _compute_identity(self, layout: AnswerSheetLayout):
-        """Hand-written boxes: Nama (full width) and Kelas (left half)."""
+        """Hand-written boxes: Nama and Kelas side by side in one compact row."""
         x = MARGIN_LEFT + self.IDENTITY_INSET
         usable = self._usable_w - self.IDENTITY_INSET * 2
-        top = self._identity_top_y()
-        name_bottom = top - self.IDENTITY_TOP_PAD - self.IDENTITY_BOX_H
-        class_bottom = name_bottom - self.IDENTITY_BOX_GAP - self.IDENTITY_BOX_H
+        bottom = self._identity_top_y() - self.IDENTITY_TOP_PAD - self.IDENTITY_BOX_H
+        name_w = usable * 0.62
+        class_x = x + name_w + self.IDENTITY_BOX_GAP
+        class_w = usable - name_w - self.IDENTITY_BOX_GAP
         by_label = {
-            "NAMA": (x, name_bottom, usable, self.IDENTITY_BOX_H),
-            "KELAS": (x, class_bottom, usable * 0.45, self.IDENTITY_BOX_H),
+            "NAMA": (x, bottom, name_w, self.IDENTITY_BOX_H),
+            "KELAS": (class_x, bottom, class_w, self.IDENTITY_BOX_H),
         }
         layout.identity_boxes = {
             label: by_label[label] for label in IDENTITY_FIELDS if label in by_label
@@ -200,10 +203,11 @@ class PDFGenerator:
 
     def _draw_identity(self, c: rl_canvas.Canvas, layout: AnswerSheetLayout):
         top = self._identity_top_y()
-        bottom = self._identity_bottom_y()
+        panel_bottom = top - self.IDENTITY_PANEL_HEIGHT
         c.setStrokeColor(colors.HexColor("#9aa4b2"))
         c.setLineWidth(0.8)
-        c.roundRect(MARGIN_LEFT, bottom, self._usable_w, top - bottom, 6, fill=0, stroke=1)
+        c.roundRect(MARGIN_LEFT, panel_bottom, self._usable_w,
+                    self.IDENTITY_PANEL_HEIGHT, 6, fill=0, stroke=1)
 
         c.setFillColor(colors.black)
         c.setFont("Helvetica-Bold", self.SECTION_FONT)
@@ -224,11 +228,6 @@ class PDFGenerator:
             c.setFillColor(colors.HexColor("#1f2937"))
             c.setFont("Helvetica-Bold", 8)
             c.drawString(x + 7, y + 8, label)
-
-        c.setFillColor(colors.HexColor("#555555"))
-        c.setFont("Helvetica", 7.5)
-        hint_y = self._identity_bottom_y() + 38.0
-        c.drawString(MARGIN_LEFT + 12, hint_y, "Nama dan kelas tidak dibaca oleh mesin; penilaian hanya pada bulatan jawaban.")
 
     def _draw_questions(self, c: rl_canvas.Canvas, template: ExamTemplate, layout: AnswerSheetLayout):
         n = max(1, int(template.num_questions))
