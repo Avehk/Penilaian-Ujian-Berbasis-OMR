@@ -183,7 +183,7 @@ class BubbleDetector:
         spread = top - second
         raw = [False] * n
 
-        abs_min = 0.10
+        abs_min = 0.17
         rel_min = baseline + max(0.05, baseline * 0.25)
         min_fill = max(abs_min, rel_min)
         clear_sep = max(0.05, min(0.18, top * 0.25, baseline * 0.5 + 0.08))
