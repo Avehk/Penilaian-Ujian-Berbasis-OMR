@@ -1,6 +1,10 @@
 """
 Scan & Grading page — capture/upload on the left, results on the right.
-Processing logic is unchanged; this module only arranges presentation.
+
+Three input modes are supported: image upload, a single camera capture, and
+Live Scan (a real-time camera stream handled by streamlit-webrtc).  The OMR
+pipeline itself is unchanged; this module only arranges presentation and the
+background worker that decides when a frame should be graded.
 """
 import io
 from datetime import datetime
@@ -13,10 +17,14 @@ from modules.pipeline import OMRPipeline
 from modules.image_preprocessing import ImagePreprocessor
 from modules.visualization import Visualizer
 from modules.storage import StorageManager
+from modules.live_scan import LiveScanController
 from modules import shell, ui
 
 storage = StorageManager()
 visualizer = Visualizer()
+
+SOURCE_MODES = ("Unggah Gambar", "Kamera", "Live Scan")
+LIVE_WEBRTC_KEY = "omr_live_scan"
 
 STAGE_GROUPS = (
     ("Gambar & preprocessing", ("Original", "Grayscale", "Blur", "Threshold", "Edges")),
@@ -24,6 +32,15 @@ STAGE_GROUPS = (
     ("Koreksi perspektif", ("Warped",)),
     ("Bubble & anotasi", ("Bubble Grid", "Annotated")),
 )
+
+LIVE_STATUS_LABELS = {
+    "idle": "Siaga",
+    "no_sheet": "Mencari lembar",
+    "detected": "Lembar terdeteksi",
+    "scanning": "Memproses",
+    "success": "Selesai",
+    "error": "Perlu perhatian",
+}
 
 
 def _friendly_error(msg: str) -> str:
@@ -112,160 +129,9 @@ def _template_switcher(tmpl_dict: dict):
     st.rerun()
 
 
-def show():
-    st.header("Scan & Grading")
-    tmpl_dict = st.session_state.get("current_template")
-    if not tmpl_dict:
-        with st.container(border=True):
-            st.markdown('<div class="omr-panel-title">Belum ada template aktif</div>', unsafe_allow_html=True)
-            st.write("Aktifkan template terlebih dahulu agar jawaban dapat dinilai.")
-            if st.button("Buka Template", type="primary"):
-                shell.go("templates")
-        return
-
-    try:
-        tmpl = TemplateBuilder().import_from_dict(tmpl_dict)
-    except Exception as exc:
-        st.error(f"Template tidak dapat dimuat: {exc}")
-        return
-
-    ui.render_grading_context(
-        (
-            tmpl_dict.get("title", "—"),
-            tmpl_dict.get("num_questions", 0),
-            tmpl_dict.get("num_options", 0),
-        ),
-        tmpl_dict.get("answer_key", {}),
-        tmpl_dict.get("option_labels", ["A", "B", "C", "D", "E"]),
-        switcher=lambda: _template_switcher(tmpl_dict),
-    )
-
-    left, right = st.columns([1, 1], gap="large")
-
-    with left:
-        st.subheader("Input lembar jawaban")
-        st.caption("Gunakan lembar jawaban PDF dari aplikasi ini. Empat marker sudut harus terlihat.")
-        mode_label = st.radio(
-            "Sumber gambar", ["Unggah Gambar", "Kamera"],
-            index=0 if st.session_state.get("processing_mode", "simple") == "simple" else 1,
-            horizontal=True,
-        )
-        # Radio only chooses the input source. All pipeline stages are
-        # captured so they can be shown in the results panel.
-        full_viz = True
-
-        tab_up, tab_cam = st.tabs(["Unggah Gambar", "Kamera"])
-        with tab_up:
-            files = st.file_uploader(
-                "Pilih gambar", type=["jpg", "jpeg", "png", "webp", "bmp", "tiff"],
-                accept_multiple_files=True, key="scanner_upload",
-            )
-            file_items = []
-            for f in files or []:
-                try:
-                    raw = f.getvalue()
-                except Exception:
-                    try:
-                        raw = f.read()
-                    except Exception:
-                        raw = b""
-                if raw:
-                    file_items.append((getattr(f, "name", "upload"), raw))
-            if not file_items:
-                st.info("Belum ada file dipilih.")
-            else:
-                st.write(f"{len(file_items)} file siap diproses.")
-                with st.expander("Pratinjau", expanded=len(file_items) <= 4):
-                    cols = st.columns(min(len(file_items), 3))
-                    for i, (name, raw) in enumerate(file_items):
-                        try:
-                            cols[i % 3].image(Image.open(io.BytesIO(raw)), caption=name, width="stretch")
-                        except Exception:
-                            cols[i % 3].warning(f"Pratinjau gagal: {name}")
-                if st.button(f"Proses Scan ({len(file_items)} file)", type="primary", key="btn_proc"):
-                    _process_batch(file_items, tmpl, full_viz)
-                if st.button("Hapus Hasil Sesi", key="btn_clr"):
-                    st.session_state["grading_results"] = []
-                    st.session_state["last_scan_outputs"] = []
-                    st.rerun()
-
-        with tab_cam:
-            st.markdown(
-                """
-                <div class="omr-panel">
-                  <b>Panduan foto</b>
-                  <ul class="omr-muted" style="margin:8px 0 0 18px; padding:0;">
-                    <li>Kertas mengisi frame; keempat marker sudut terlihat.</li>
-                    <li>Cahaya terang tanpa silau, fokus, dan tahan perangkat tetap.</li>
-                    <li>Isi bulatan gelap dan penuh.</li>
-                  </ul>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            cam_key = st.session_state.get("cam_key", 0)
-            cam = st.camera_input("Ambil foto", key=f"cam_input_{cam_key}")
-            if cam is not None:
-                data = cam.getvalue()
-                _show_quality(data, cam_key)
-                st.image(data, caption="Foto", width="stretch")
-                if st.button("Proses Scan", type="primary", key="btn_cam"):
-                    _process_batch([("camera.jpg", data)], tmpl, full_viz)
-
-    with right:
-        st.subheader("Hasil pemrosesan")
-        outputs = st.session_state.get("last_scan_outputs", [])
-        if not outputs:
-            st.info("Belum ada hasil. Unggah gambar atau ambil foto, lalu klik Proses Scan.")
-        else:
-            _render_results(outputs, tmpl)
-
-
-def _process_batch(file_items, tmpl, full_viz: bool):
-    if not file_items:
-        st.warning("Pilih gambar terlebih dahulu.")
-        return
-    results = st.session_state.get("grading_results", [])
-    outputs = []
-    prog = st.progress(0)
-    status = st.empty()
-    ok = fail = review = 0
-    for i, (name, data) in enumerate(file_items):
-        status.write(f"Memproses {i + 1}/{len(file_items)}: **{name}**")
-        try:
-            out = _run_one(data, name, tmpl, full_viz)
-            summary = out["summary"]
-            outputs.append(out)
-            results.append(summary)
-            try:
-                storage.save_scan_image(data, name)
-            except Exception:
-                pass
-            proc_status = summary.get("processing_status")
-            if proc_status == "success":
-                ok += 1
-                if summary.get("uncertain", 0) or summary.get("multiple", 0):
-                    review += 1
-            elif proc_status == "needs_review":
-                review += 1
-            else:
-                fail += 1
-        except Exception as exc:
-            fail += 1
-            summary = _fail_summary(tmpl.title, name, str(exc))
-            results.append(summary)
-            outputs.append({"summary": summary, "annotated_png": None, "viz": {}})
-        prog.progress((i + 1) / len(file_items))
-    status.empty()
-    st.session_state["grading_results"] = results
-    st.session_state["last_scan_outputs"] = outputs
-    st.session_state["last_grading_template"] = tmpl.title
-    st.success(f"Selesai. Berhasil: {ok} · Gagal: {fail} · Perlu tinjau: {review}")
-
-
-def _run_one(img_bytes: bytes, filename: str, tmpl, full_viz: bool) -> dict:
+def _run_one(img_source, filename: str, tmpl, full_viz: bool) -> dict:
     pipeline = OMRPipeline(tmpl, fill_threshold=None)
-    result = pipeline.process(img_bytes, full_visualization=full_viz)
+    result = pipeline.process(img_source, full_visualization=full_viz)
     if not (result.success and result.grading_result):
         reason = _friendly_error(result.error_message or "Pemrosesan gagal.")
         summary = _fail_summary(tmpl.title, filename, reason, status="needs_review")
@@ -331,6 +197,274 @@ def _fail_summary(title, filename, msg, status="failed"):
     }
 
 
+def _commit_output(out: dict, tmpl, source_bytes: bytes = None) -> None:
+    """Add one grading output to the current session and save its source image."""
+    summary = out.get("summary", {}) or {}
+    st.session_state.setdefault("grading_results", []).append(summary)
+    # Keep raw JPEG bytes out of session state / JSON exports.
+    stored_out = {k: v for k, v in out.items() if k != "source_bytes"}
+    st.session_state.setdefault("last_scan_outputs", []).append(stored_out)
+    st.session_state["last_grading_template"] = tmpl.title
+    raw = source_bytes if source_bytes is not None else out.get("source_bytes")
+    if raw:
+        try:
+            storage.save_scan_image(raw, summary.get("source_file", "scan"))
+        except Exception:
+            pass
+
+
+def _process_batch(file_items, tmpl, full_viz: bool):
+    if not file_items:
+        st.warning("Pilih gambar terlebih dahulu.")
+        return
+    prog = st.progress(0)
+    status = st.empty()
+    ok = fail = review = 0
+    for i, (name, data) in enumerate(file_items):
+        status.write(f"Memproses {i + 1}/{len(file_items)}: **{name}**")
+        try:
+            out = _run_one(data, name, tmpl, full_viz)
+            summary = out["summary"]
+            _commit_output(out, tmpl, data)
+            proc_status = summary.get("processing_status")
+            if proc_status == "success":
+                ok += 1
+                if summary.get("uncertain", 0) or summary.get("multiple", 0):
+                    review += 1
+            elif proc_status == "needs_review":
+                review += 1
+            else:
+                fail += 1
+        except Exception as exc:
+            fail += 1
+            summary = _fail_summary(tmpl.title, name, str(exc))
+            out = {"summary": summary, "annotated_png": None, "viz": {}}
+            _commit_output(out, tmpl, data)
+        prog.progress((i + 1) / len(file_items))
+    status.empty()
+    st.success(f"Selesai. Berhasil: {ok} · Gagal: {fail} · Perlu tinjau: {review}")
+
+
+def _render_upload(tmpl):
+    files = st.file_uploader(
+        "Pilih gambar", type=["jpg", "jpeg", "png", "webp", "bmp", "tiff"],
+        accept_multiple_files=True, key="scanner_upload",
+    )
+    file_items = []
+    for f in files or []:
+        try:
+            raw = f.getvalue()
+        except Exception:
+            try:
+                raw = f.read()
+            except Exception:
+                raw = b""
+        if raw:
+            file_items.append((getattr(f, "name", "upload"), raw))
+    if not file_items:
+        st.info("Belum ada file dipilih.")
+        return
+    st.write(f"{len(file_items)} file siap diproses.")
+    with st.expander("Pratinjau", expanded=len(file_items) <= 4):
+        cols = st.columns(min(len(file_items), 3))
+        for i, (name, raw) in enumerate(file_items):
+            try:
+                cols[i % 3].image(Image.open(io.BytesIO(raw)), caption=name, width="stretch")
+            except Exception:
+                cols[i % 3].warning(f"Pratinjau gagal: {name}")
+    if st.button(f"Proses Scan ({len(file_items)} file)", type="primary", key="btn_proc"):
+        _process_batch(file_items, tmpl, True)
+    if st.button("Hapus Hasil Sesi", key="btn_clr"):
+        st.session_state["grading_results"] = []
+        st.session_state["last_scan_outputs"] = []
+        st.rerun()
+
+
+def _render_camera(tmpl):
+    st.markdown(
+        """
+        <div class="omr-panel">
+          <b>Panduan foto</b>
+          <ul class="omr-muted" style="margin:8px 0 0 18px; padding:0;">
+            <li>Kertas mengisi frame; keempat marker sudut terlihat.</li>
+            <li>Cahaya terang tanpa silau, fokus, dan tahan perangkat tetap.</li>
+            <li>Isi bulatan gelap dan penuh.</li>
+          </ul>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    cam_key = st.session_state.get("cam_key", 0)
+    cam = st.camera_input("Ambil foto", key=f"cam_input_{cam_key}")
+    if cam is not None:
+        data = cam.getvalue()
+        _show_quality(data, cam_key)
+        st.image(data, caption="Foto", width="stretch")
+        if st.button("Proses Scan", type="primary", key="btn_cam"):
+            _process_batch([("camera.jpg", data)], tmpl, True)
+
+
+def _get_live_controller(tmpl, tmpl_dict) -> LiveScanController:
+    controller = st.session_state.get("live_scan_controller")
+    if controller is None:
+        controller = LiveScanController()
+        st.session_state["live_scan_controller"] = controller
+    controller.set_context(
+        template=tmpl,
+        template_id=str(tmpl_dict.get("id") or tmpl.title),
+        runner=lambda frame, name: _run_one(frame, name, tmpl, False),
+    )
+    return controller
+
+
+def _render_live_input(tmpl, tmpl_dict):
+    controller = _get_live_controller(tmpl, tmpl_dict)
+
+    auto = st.toggle(
+        "Scan otomatis per lembar",
+        value=bool(st.session_state.get("live_auto", True)),
+        key="live_auto",
+    )
+    controller.set_auto(auto)
+    interval = st.slider(
+        "Jeda minimal antar scan (detik)",
+        min_value=2, max_value=10,
+        value=int(st.session_state.get("live_min_interval", 3)),
+        key="live_min_interval",
+    )
+    controller.set_min_interval(interval)
+
+    st.markdown(
+        """
+        <div class="omr-panel">
+          <b>Panduan Live Scan</b>
+          <ul class="omr-muted" style="margin:8px 0 0 18px; padding:0;">
+            <li>Klik <b>START</b>, lalu arahkan kamera ke lembar jawaban.</li>
+            <li>Tahan lembar ±1 detik setelah keempat marker terlihat.</li>
+            <li>Angkat lembar untuk memindai lembar berikutnya.</li>
+            <li><b>Scan Sekarang</b> melewati tunggu 1 detik, tetapi marker tetap harus terlihat.</li>
+          </ul>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    try:
+        import av
+        from streamlit_webrtc import WebRtcMode, webrtc_streamer
+    except ImportError as exc:
+        st.error("Live Scan membutuhkan paket `streamlit-webrtc`. Jalankan: pip install -r requirements.txt")
+        st.caption(f"Detail: {exc}")
+        st.info("Mode Unggah Gambar dan Kamera tetap dapat digunakan.")
+        return
+
+    def on_frame(frame):
+        img = frame.to_ndarray(format="bgr24")
+        controller.push_frame(img)
+        preview = controller.preview(img)
+        return av.VideoFrame.from_ndarray(preview, format="bgr24")
+
+    ctx = webrtc_streamer(
+        key=LIVE_WEBRTC_KEY,
+        mode=WebRtcMode.SENDRECV,
+        video_frame_callback=on_frame,
+        on_video_ended=controller.stop,
+        rtc_configuration={
+            "iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]
+        },
+        media_stream_constraints={
+            "video": {
+                "width": {"ideal": 1280},
+                "height": {"ideal": 720},
+                "frameRate": {"ideal": 20, "max": 30},
+                "facingMode": "environment",
+            },
+            "audio": False,
+        },
+        media_toggle_controls=False,
+        sendback_audio=False,
+    )
+
+    if ctx.state.playing:
+        controller.start()
+    else:
+        controller.stop()
+        st.info("Klik **START** pada kamera di atas untuk memulai Live Scan.")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        if st.button(
+            "Scan Sekarang", type="primary", width="stretch",
+            disabled=not ctx.state.playing, key="live_scan_now",
+        ):
+            controller.request_scan()
+            st.caption("Permintaan scan dicatat; berjalan setelah marker terlihat.")
+    with c2:
+        st.caption("Kamera: **aktif**" if ctx.state.playing else "Kamera: **belum aktif**")
+
+
+@st.fragment(run_every="1s")
+def _live_status_fragment():
+    """Poll the background worker without re-rendering the whole result view."""
+    controller = st.session_state.get("live_scan_controller")
+    if controller is None:
+        st.info("Live scan belum disiapkan.")
+        return
+    snap = controller.snapshot()
+    label = LIVE_STATUS_LABELS.get(snap.status, snap.status)
+    st.markdown(f'<div class="omr-file">Status: {label}</div>', unsafe_allow_html=True)
+    st.caption(snap.message)
+    if snap.result_id and snap.result_id != st.session_state.get("live_result_id", 0):
+        st.session_state["live_result_id"] = snap.result_id
+        st.rerun()
+
+
+def _render_live_result(tmpl):
+    _live_status_fragment()
+    controller = st.session_state.get("live_scan_controller")
+    if controller is None:
+        st.info("Buka mode Live Scan untuk menyiapkan kamera.")
+        return
+
+    snap = controller.snapshot()
+    if snap.result is None:
+        st.info("Belum ada hasil. Arahkan lembar ke kamera atau klik **Scan Sekarang**.")
+        return
+
+    out = snap.result
+    s = out.get("summary", {}) or {}
+    if not snap.saved:
+        if s.get("processing_status") == "success":
+            if st.button(
+                "Simpan hasil", type="primary", width="stretch",
+                key=f"live_save_{snap.result_id}",
+            ):
+                _commit_output(out, tmpl, out.get("source_bytes"))
+                controller.mark_saved(snap.result_id)
+                st.rerun()
+        else:
+            st.warning("Lembar ini tidak terbaca otomatis. Simpan hanya jika ingin ditinjau manual.")
+            if st.button(
+                "Simpan sebagai perlu tinjau", width="stretch",
+                key=f"live_save_review_{snap.result_id}",
+            ):
+                _commit_output(out, tmpl, out.get("source_bytes"))
+                controller.mark_saved(snap.result_id)
+                st.rerun()
+    else:
+        st.success("Hasil sudah disimpan pada sesi ini.")
+
+    _render_results([out], tmpl)
+
+
+def _render_saved_results(tmpl):
+    outputs = st.session_state.get("last_scan_outputs", [])
+    if not outputs:
+        st.info("Belum ada hasil. Unggah gambar atau ambil foto, lalu klik Proses Scan.")
+    else:
+        _render_results(outputs, tmpl)
+
+
 def _render_results(outputs, tmpl):
     names = [f"{i + 1}. {out['summary'].get('source_file', '—')}" for i, out in enumerate(outputs)]
     picked = st.selectbox("Lembar", names, index=len(names) - 1)
@@ -390,7 +524,7 @@ def _render_results(outputs, tmpl):
     with tab_stage:
         viz = out.get("viz") or s.get("viz_stages") or {}
         if not viz:
-            st.info("Aktifkan **Visualisasi Lengkap** untuk melihat tahap pemrosesan.")
+            st.info("Live Scan memakai mode ringkas; tahap PCD tidak disimpan. Gunakan Unggah/Kamera untuk tahap lengkap.")
         for title, keys in STAGE_GROUPS:
             images = [(k, viz[k]) for k in keys if k in viz]
             if not images:
@@ -429,6 +563,66 @@ def _render_results(outputs, tmpl):
                     st.error(f"Gagal menerapkan koreksi: {exc}")
             if st.button("Buka Hasil & Laporan", key="scan_goto_results"):
                 shell.go("results")
+
+
+def show():
+    st.header("Scan & Grading")
+    tmpl_dict = st.session_state.get("current_template")
+    if not tmpl_dict:
+        with st.container(border=True):
+            st.markdown('<div class="omr-panel-title">Belum ada template aktif</div>', unsafe_allow_html=True)
+            st.write("Aktifkan template terlebih dahulu agar jawaban dapat dinilai.")
+            if st.button("Buka Template", type="primary"):
+                shell.go("templates")
+        return
+
+    try:
+        tmpl = TemplateBuilder().import_from_dict(tmpl_dict)
+    except Exception as exc:
+        st.error(f"Template tidak dapat dimuat: {exc}")
+        return
+
+    ui.render_grading_context(
+        (
+            tmpl_dict.get("title", "—"),
+            tmpl_dict.get("num_questions", 0),
+            tmpl_dict.get("num_options", 0),
+        ),
+        tmpl_dict.get("answer_key", {}),
+        tmpl_dict.get("option_labels", ["A", "B", "C", "D", "E"]),
+        switcher=lambda: _template_switcher(tmpl_dict),
+    )
+
+    mode = st.segmented_control(
+        "Sumber gambar",
+        SOURCE_MODES,
+        default=st.session_state.get("scanner_source", SOURCE_MODES[0]),
+        key="scanner_source",
+    )
+    if mode != "Live Scan":
+        controller = st.session_state.get("live_scan_controller")
+        if controller is not None:
+            controller.stop()
+
+    columns = st.columns([1.15, 1] if mode == "Live Scan" else [1, 1], gap="large")
+    left, right = columns
+
+    with left:
+        st.subheader("Input lembar jawaban")
+        if mode == "Unggah Gambar":
+            st.caption("Gunakan lembar jawaban PDF dari aplikasi ini. Empat marker sudut harus terlihat.")
+            _render_upload(tmpl)
+        elif mode == "Kamera":
+            _render_camera(tmpl)
+        else:
+            _render_live_input(tmpl, tmpl_dict)
+
+    with right:
+        st.subheader("Hasil pemrosesan")
+        if mode == "Live Scan":
+            _render_live_result(tmpl)
+        else:
+            _render_saved_results(tmpl)
 
 
 if __name__ == "__main__":
