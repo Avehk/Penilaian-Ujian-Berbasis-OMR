@@ -79,16 +79,30 @@ class OMRPipeline:
             enhanced_gray=rot(prep.enhanced_gray),
         )
 
-    def _enhance_warped_gray(self, gray: np.ndarray) -> np.ndarray:
-        bg = cv2.medianBlur(gray, 31)
+    def _enhance_warped_gray(self, gray: np.ndarray, large_shadow: bool = False) -> np.ndarray:
+        if large_shadow:
+            # A broad shadow is not removed by a 31px median background, which
+            # follows the shadow instead of estimating the paper underneath.
+            bg = cv2.GaussianBlur(gray, (0, 0), sigmaX=max(41.0, gray.shape[1] / 60.0))
+        else:
+            bg = cv2.medianBlur(gray, 31)
         bg = np.clip(bg, 1, 255)
         norm = cv2.divide(gray, bg, scale=255)
         clahe = cv2.createCLAHE(clipLimit=2.8, tileGridSize=(8, 8))
         enh = clahe.apply(norm)
         return cv2.bilateralFilter(enh, 5, 35, 35)
 
-    def _bubble_binary(self, warped_gray: np.ndarray) -> np.ndarray:
-        enh = self._enhance_warped_gray(warped_gray)
+    @staticmethod
+    def _has_large_shadow(gray: np.ndarray) -> bool:
+        h = gray.shape[0]
+        if h < 300:
+            return False
+        top = float(np.mean(gray[:h // 3]))
+        bottom = float(np.mean(gray[2 * h // 3:]))
+        return abs(top - bottom) > 35.0
+
+    def _bubble_binary(self, warped_gray: np.ndarray, large_shadow: bool = False) -> np.ndarray:
+        enh = self._enhance_warped_gray(warped_gray, large_shadow=large_shadow)
         blur = cv2.GaussianBlur(enh, (3, 3), 0)
         _, o = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
         a = cv2.adaptiveThreshold(blur, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 31, 7)
@@ -240,6 +254,11 @@ class OMRPipeline:
                         self._bubble_grid_score_for_warp(warped, layout, w, h)
                         + float(getattr(cand_det, "confidence", 0.0)) * 0.5
                         + area_bonus
+                        # A marker quad is normally ordered TL, TR, BR, BL.
+                        # Only accept a rotated order when the evidence is
+                        # clearly stronger; the rotated-prep candidates above
+                        # already handle sheets photographed sideways.
+                        - (0.0 if shift == 0 else 2.0)
                     )
                     if score > best_score:
                         best_score = score
@@ -288,6 +307,52 @@ class OMRPipeline:
             refined[qn] = npts
         return refined
 
+    def _refine_grid_alignment(
+        self,
+        analysis_img: np.ndarray,
+        centers_map: Dict[int, List[Tuple[int, int]]],
+        radius: int,
+        max_shift: int,
+    ) -> Dict[int, List[Tuple[int, int]]]:
+        """Fit one small global correction to all expected bubble centres.
+
+        Used only for skewed photos.  A coarse per-centre search is turned
+        into an affine correction when enough centres agree, then a short
+        local refinement is applied again.  Straight photos keep the original
+        per-centre refinement so their calibrated accuracy is unchanged.
+        """
+        coarse = self._refine_centers(analysis_img, centers_map, radius, max_shift)
+        src, dst = [], []
+        for qn, pts in centers_map.items():
+            for (ox, oy), (nx, ny) in zip(pts, coarse.get(qn, [])):
+                if abs(nx - ox) <= max_shift and abs(ny - oy) <= max_shift:
+                    src.append([ox, oy])
+                    dst.append([nx, ny])
+        if len(src) >= 12:
+            try:
+                M, inliers = cv2.estimateAffinePartial2D(
+                    np.float32(src), np.float32(dst),
+                    method=cv2.RANSAC,
+                    ransacReprojThreshold=max(2.0, radius * 0.25),
+                )
+                if M is not None and inliers is not None:
+                    good = int(inliers.sum())
+                    if good >= max(8, int(0.6 * len(src))):
+                        aligned = {}
+                        for qn, pts in centers_map.items():
+                            arr = np.float32(pts).reshape(-1, 1, 2)
+                            mapped = cv2.transform(arr, M).reshape(-1, 2)
+                            aligned[qn] = [
+                                (int(round(x)), int(round(y))) for x, y in mapped
+                            ]
+                        return self._refine_centers(
+                            analysis_img, aligned, radius,
+                            max_shift=max(3, radius // 3),
+                        )
+            except Exception:
+                pass
+        return coarse
+
     def process(self, image_source, full_visualization: bool = False) -> PipelineResult:
         result = PipelineResult(success=False)
         try:
@@ -332,6 +397,17 @@ class OMRPipeline:
             prep, detection, M, shift = chosen
             if shift:
                 result.warnings.append(f"Orientasi halaman dikoreksi otomatis ({shift * 90}°).")
+            from modules.paper_detection import PaperDetector
+            skew_info = PaperDetector.analyze_skew(detection.corners)
+            if skew_info["level"] == "moderate":
+                result.warnings.append(
+                    f"Foto agak miring (deviasi {skew_info['deviation']:.0f}°); hasil mungkin kurang akurat."
+                )
+            elif skew_info["level"] == "severe":
+                result.warnings.append(
+                    f"Foto terlalu miring dari samping (deviasi {skew_info['deviation']:.0f}°). "
+                    "Ambil ulang dari atas bila memungkinkan."
+                )
             result.original = prep.original
             result.gray = prep.gray
             result.blurred = prep.blurred
@@ -378,8 +454,11 @@ class OMRPipeline:
 
             # Analysis image: enhanced grayscale (better for ticks/faint) + binary for reference
             result.stage_reached = 'thresholding'
-            analysis_gray = self._enhance_warped_gray(warped)
-            thresh = self._bubble_binary(warped)
+            shadow_fix = self._has_large_shadow(warped)
+            if shadow_fix:
+                result.warnings.append("Bayangan besar terdeteksi; koreksi cahaya diperkuat.")
+            analysis_gray = self._enhance_warped_gray(warped, large_shadow=shadow_fix)
+            thresh = self._bubble_binary(warped, large_shadow=shadow_fix)
             result.threshold_img = thresh
 
             # Coordinate mapping
@@ -392,8 +471,19 @@ class OMRPipeline:
             qmap = {}
             for qn, pts in layout.question_bubble_coords.items():
                 qmap[qn] = [(int(px * sx), int((PDF_H - py) * sy)) for px, py in pts]
-            # local refinement to tolerate layout/warp drift
-            qmap = self._refine_centers(analysis_gray, qmap, ans_r, max_shift=max(4, ans_r // 3))
+            # Straight photos keep the calibrated local refinement.  Skewed
+            # photos first get one global affine correction fitted from the
+            # agreed local shifts, which fixes drift that grows toward the
+            # far edge of a strongly perspective sheet.
+            if skew_info["level"] == "normal":
+                qmap = self._refine_centers(
+                    analysis_gray, qmap, ans_r, max_shift=max(4, ans_r // 3)
+                )
+            else:
+                qmap = self._refine_grid_alignment(
+                    analysis_gray, qmap, ans_r, max_shift=max(10, ans_r)
+                )
+                result.warnings.append("Pemetaan grid disesuaikan karena foto miring.")
             result.bubble_centers_map = qmap
 
             if full_visualization:

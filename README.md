@@ -16,6 +16,7 @@ Semua pemrosesan berjalan **lokal di server Python** — tidak ada API eksternal
   - Upload gambar (JPG/JPEG/PNG), preview, dan batch processing.
   - Capture dari kamera browser (`st.camera_input`).
   - **Live Scan**: kamera real-time via WebRTC; lembar dipindai otomatis saat 4 marker stabil, dengan tombol `Scan Sekarang` sebagai cadangan. Hasil baru disimpan setelah dikonfirmasi.
+  - **Guard kemiringan**: foto agak miring tetap diproses dengan peringatan; foto terlalu miring dari samping ditahan dengan opsi ambil ulang atau paksa proses. Di Live Scan, auto-scan ditahan dan overlay meminta kamera dirapikan.
   - Mode **Sederhana** atau **Visualisasi Lengkap** (tahap OpenCV nyata).
 - **OMR Engine (OpenCV/NumPy)**: load → preprocessing → deteksi kertas/marker → koreksi perspektif → pemetaan koordinat bulatan → deteksi isian → baca jawaban → grading.
 - **Confidence & Manual Review**: jawaban ganda/kosong/tidak pasti ditandai, dapat dikoreksi manual, skor dihitung ulang (hasil otomatis asli tetap disimpan).
@@ -55,6 +56,10 @@ project/
 │   ├── results.py
 │   ├── history.py
 │   └── settings.py
+├── tests/
+│   └── test_live_scan.py        (gate marker, state machine, guard kemiringan)
+├── tools/
+│   └── evaluate_rotation_360.py (uji rotasi 0–360° + kemiringan & bayangan)
 └── data/
     ├── templates/
     ├── results/
@@ -121,8 +126,9 @@ Setelah berjalan, buka URL yang ditampilkan Streamlit (biasanya `http://localhos
 Akurasi OMR sangat dipengaruhi kualitas cetak/foto (pencahayaan, fokus, sudut, resolusi, kerapatan isian). Jika hasil kurang akurat:
 - Pastikan 4 marker sudut terlihat jelas.
 - Gunakan foto tegak lurus, terang, dan tajam (hindari blur/bayangan).
+- Foto dari samping sedikit masih diproses; bila kemiringan melewati batas, aplikasi memberi peringatan dan menahan proses sampai foto diganti atau dipaksa.
 - Isi bulatan penuh dan gelap; hapus bersih jika mengganti jawaban.
-- Sesuaikan **Threshold Isian Bulatan** di halaman **Pengaturan**.
+- Ambang isian ditentukan otomatis per soal; tidak ada threshold manual di halaman Pengaturan.
 
 Jawaban **ganda / tidak pasti** tidak ditebak otomatis — akan ditandai untuk ditinjau manual.
 

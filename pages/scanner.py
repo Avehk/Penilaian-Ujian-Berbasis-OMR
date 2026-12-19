@@ -17,7 +17,7 @@ from modules.pipeline import OMRPipeline
 from modules.image_preprocessing import ImagePreprocessor
 from modules.visualization import Visualizer
 from modules.storage import StorageManager
-from modules.live_scan import LiveScanController
+from modules.live_scan import LiveScanController, quick_marker_check
 from modules import shell, ui
 
 storage = StorageManager()
@@ -37,6 +37,7 @@ LIVE_STATUS_LABELS = {
     "idle": "Siaga",
     "no_sheet": "Mencari lembar",
     "detected": "Lembar terdeteksi",
+    "skew": "Miring",
     "scanning": "Memproses",
     "success": "Selesai",
     "error": "Perlu perhatian",
@@ -56,6 +57,16 @@ def _friendly_error(msg: str) -> str:
     if "template" in low:
         return "Template tidak sesuai dengan lembar jawaban. Periksa template aktif."
     return "Pemrosesan belum berhasil. Gunakan foto yang terang, tajam, dan seluruh markernya terlihat."
+
+
+def _skew_for_image(data) -> dict:
+    """Cheap skew check used before the expensive OMR pipeline."""
+    try:
+        img = ImagePreprocessor().load_image(data)
+        gate = quick_marker_check(img)
+        return gate.skew if gate.ok else {}
+    except Exception:
+        return {}
 
 
 def _show_quality(data: bytes, cam_key: int):
@@ -264,6 +275,23 @@ def _render_upload(tmpl):
     if not file_items:
         st.info("Belum ada file dipilih.")
         return
+
+    severe = []
+    moderate = []
+    for name, raw in file_items:
+        sk = _skew_for_image(raw)
+        if sk.get("level") == "severe":
+            severe.append(f"{name} ({sk['deviation']:.0f}°)")
+        elif sk.get("level") == "moderate":
+            moderate.append(f"{name} ({sk['deviation']:.0f}°)")
+    if severe:
+        st.error("Foto terlalu miring dari samping: " + ", ".join(severe) + ". Ambil ulang lebih tegak.")
+        force = st.checkbox("Paksa tetap proses foto miring", value=False, key="force_skew_upload")
+        if not force:
+            st.info("Proses ditahan. Ganti foto atau centang paksa bila tetap ingin memproses.")
+    if moderate and not severe:
+        st.warning("Foto agak miring: " + ", ".join(moderate) + ". Hasil mungkin kurang akurat.")
+
     st.write(f"{len(file_items)} file siap diproses.")
     with st.expander("Pratinjau", expanded=len(file_items) <= 4):
         cols = st.columns(min(len(file_items), 3))
@@ -272,7 +300,12 @@ def _render_upload(tmpl):
                 cols[i % 3].image(Image.open(io.BytesIO(raw)), caption=name, width="stretch")
             except Exception:
                 cols[i % 3].warning(f"Pratinjau gagal: {name}")
-    if st.button(f"Proses Scan ({len(file_items)} file)", type="primary", key="btn_proc"):
+    allow_process = True
+    if severe:
+        allow_process = bool(st.session_state.get("force_skew_upload", False))
+    if allow_process and st.button(
+        f"Proses Scan ({len(file_items)} file)", type="primary", key="btn_proc"
+    ):
         _process_batch(file_items, tmpl, True)
     if st.button("Hapus Hasil Sesi", key="btn_clr"):
         st.session_state["grading_results"] = []
@@ -300,7 +333,18 @@ def _render_camera(tmpl):
         data = cam.getvalue()
         _show_quality(data, cam_key)
         st.image(data, caption="Foto", width="stretch")
-        if st.button("Proses Scan", type="primary", key="btn_cam"):
+        sk = _skew_for_image(data)
+        allow = True
+        if sk.get("level") == "severe":
+            st.error(
+                f"Foto terlalu miring dari samping (deviasi {sk['deviation']:.0f}°). "
+                "Ambil ulang lebih tegak."
+            )
+            force = st.checkbox("Paksa tetap proses foto miring", value=False, key="force_skew_cam")
+            allow = bool(force)
+        elif sk.get("level") == "moderate":
+            st.warning(f"Foto agak miring (deviasi {sk['deviation']:.0f}°); hasil mungkin kurang akurat.")
+        if allow and st.button("Proses Scan", type="primary", key="btn_cam"):
             _process_batch([("camera.jpg", data)], tmpl, True)
 
 

@@ -255,6 +255,58 @@ class PaperDetector:
         return DetectionResult(success=False, error_message="Gagal deteksi tepi lembar", method="relaxed")
 
     @staticmethod
+    def _norm_angle(deg: float) -> float:
+        """Fold an angle into [-90, 90) so 89° and -91° compare equally."""
+        return float(((deg + 90.0) % 180.0) - 90.0)
+
+    @staticmethod
+    def analyze_skew(corners) -> dict:
+        """Measure how far a marker quad is from a straight-on A4 photo.
+
+        ``corners`` must be in pixel coordinates and ordered TL, TR, BR, BL.
+        The returned ``deviation`` is the largest edge tilt from horizontal or
+        vertical; ``asymmetry`` is the largest disagreement between opposite
+        edges.  A photo taken from the side has both values elevated.
+        """
+        try:
+            pts = np.asarray(corners, dtype=np.float32).reshape(4, 2)
+        except Exception:
+            return {"level": "severe", "deviation": 999.0, "asymmetry": 999.0,
+                    "top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}
+
+        def horizontal(a, b):
+            dx = float(b[0] - a[0]); dy = float(b[1] - a[1])
+            return PaperDetector._norm_angle(np.degrees(np.arctan2(dy, dx)))
+
+        def vertical(a, b):
+            # angle away from vertical: 0 means perfectly upright
+            dx = float(b[0] - a[0]); dy = float(b[1] - a[1])
+            return PaperDetector._norm_angle(np.degrees(np.arctan2(dx, dy)))
+
+        top = horizontal(pts[0], pts[1])
+        bottom = horizontal(pts[3], pts[2])
+        left = vertical(pts[0], pts[3])
+        right = vertical(pts[1], pts[2])
+        deviation = max(abs(top), abs(bottom), abs(left), abs(right))
+        asymmetry = max(abs(top - bottom), abs(left - right))
+
+        if deviation <= 6.0 and asymmetry <= 6.0:
+            level = "normal"
+        elif deviation <= 12.0 and asymmetry <= 10.0:
+            level = "moderate"
+        else:
+            level = "severe"
+        return {
+            "level": level,
+            "deviation": round(float(deviation), 2),
+            "asymmetry": round(float(asymmetry), 2),
+            "top": round(top, 2),
+            "bottom": round(bottom, 2),
+            "left": round(left, 2),
+            "right": round(right, 2),
+        }
+
+    @staticmethod
     def _quad_area(pts: np.ndarray) -> float:
         return abs(float(cv2.contourArea(np.asarray(pts, dtype=np.float32))))
 

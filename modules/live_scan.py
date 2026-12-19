@@ -41,6 +41,7 @@ STATUS_COLORS = {
     "idle": (150, 150, 150),
     "no_sheet": (150, 150, 150),
     "detected": (0, 200, 230),
+    "skew": (0, 200, 230),
     "scanning": (0, 140, 255),
     "success": (60, 170, 60),
     "error": (50, 50, 220),
@@ -55,6 +56,14 @@ class MarkerGate:
     corners: Optional[np.ndarray] = None   # normalized float32 [tl, tr, br, bl]
     area_ratio: float = 0.0
     message: str = ""
+    pixel_corners: Optional[np.ndarray] = None
+    shape: tuple = (0, 0)
+
+    @property
+    def skew(self) -> dict:
+        if self.pixel_corners is None:
+            return {"level": "normal", "deviation": 0.0, "asymmetry": 0.0}
+        return PaperDetector.analyze_skew(self.pixel_corners)
 
 
 @dataclass
@@ -67,6 +76,50 @@ class LiveSnapshot:
     result: Optional[dict] = None
     result_id: int = 0
     saved: bool = False
+
+
+_GATE_DETECTOR = PaperDetector()
+
+
+def quick_marker_check(frame: np.ndarray, max_dim: int = GATE_MAX_DIM) -> MarkerGate:
+    """Cheap marker gate shared by Live Scan and the Upload/Camera UI."""
+    try:
+        h, w = frame.shape[:2]
+        scale = min(1.0, float(max_dim) / float(max(h, w)))
+        if scale < 1.0:
+            small = cv2.resize(
+                frame, (max(1, int(w * scale)), max(1, int(h * scale))),
+                interpolation=cv2.INTER_AREA,
+            )
+        else:
+            small = frame
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY) if small.ndim == 3 else small.copy()
+        gray = cv2.GaussianBlur(gray, (3, 3), 0)
+        gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+        threshold = cv2.adaptiveThreshold(
+            gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 31, 7
+        )
+        edges = cv2.Canny(gray, 50, 150)
+        prep = PreprocessingResult(
+            original=small, gray=gray, blurred=gray, edges=edges,
+            threshold=threshold, enhanced_gray=gray, intermediate_images={},
+        )
+        det = _GATE_DETECTOR._detect_via_registration_markers(prep)
+        if not det.success or det.corners is None:
+            return MarkerGate(False, message="Marker registrasi belum lengkap.")
+        pts = np.asarray(det.corners, dtype=np.float32).reshape(4, 2)
+        area = abs(float(cv2.contourArea(pts))) / float(small.shape[0] * small.shape[1])
+        confidence = float(getattr(det, "confidence", 0.0) or 0.0)
+        if area < GATE_MIN_AREA_RATIO or confidence < GATE_MIN_CONFIDENCE:
+            return MarkerGate(False, message="Marker belum lengkap.", pixel_corners=pts, shape=small.shape[:2])
+        norm = pts / np.array([small.shape[1], small.shape[0]], dtype=np.float32)
+        return MarkerGate(
+            True, corners=norm, area_ratio=area, pixel_corners=pts,
+            shape=small.shape[:2],
+        )
+    except Exception as exc:
+        logger.debug("marker gate error: %s", exc)
+        return MarkerGate(False, message=str(exc))
 
 
 def corners_close(a: np.ndarray, b: np.ndarray, tol: float = STABLE_CORNER_TOLERANCE) -> bool:
@@ -293,47 +346,7 @@ class LiveScanController:
             self._snapshot.corners = None if corners is None else np.array(corners, copy=True)
 
     def _marker_gate(self, frame: np.ndarray) -> MarkerGate:
-        try:
-            h, w = frame.shape[:2]
-            scale = min(1.0, GATE_MAX_DIM / float(max(h, w)))
-            if scale < 1.0:
-                small = cv2.resize(
-                    frame,
-                    (max(1, int(w * scale)), max(1, int(h * scale))),
-                    interpolation=cv2.INTER_AREA,
-                )
-            else:
-                small = frame
-
-            gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY) if small.ndim == 3 else small.copy()
-            gray = cv2.GaussianBlur(gray, (3, 3), 0)
-            gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
-            threshold = cv2.adaptiveThreshold(
-                gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 31, 7
-            )
-            edges = cv2.Canny(gray, 50, 150)
-            prep = PreprocessingResult(
-                original=small,
-                gray=gray,
-                blurred=gray,
-                edges=edges,
-                threshold=threshold,
-                enhanced_gray=gray,
-                intermediate_images={},
-            )
-            det = self._detector._detect_via_registration_markers(prep)
-            if not det.success or det.corners is None:
-                return MarkerGate(False)
-            pts = np.asarray(det.corners, dtype=np.float32).reshape(4, 2)
-            area = abs(float(cv2.contourArea(pts))) / float(small.shape[0] * small.shape[1])
-            confidence = float(getattr(det, "confidence", 0.0) or 0.0)
-            if area < GATE_MIN_AREA_RATIO or confidence < GATE_MIN_CONFIDENCE:
-                return MarkerGate(False, message="Marker belum lengkap.")
-            norm = pts / np.array([small.shape[1], small.shape[0]], dtype=np.float32)
-            return MarkerGate(True, corners=norm, area_ratio=area)
-        except Exception as exc:
-            logger.debug("marker gate error: %s", exc)
-            return MarkerGate(False, message=str(exc))
+        return quick_marker_check(frame)
 
     def _should_scan(self, gate: MarkerGate, now: float, force: bool = False) -> bool:
         """Advance the one-scan-per-sheet state machine."""
@@ -348,11 +361,18 @@ class LiveScanController:
 
         if gate.ok:
             if force and now - last_scan >= min_interval:
-                # Manual scan skips the stability wait but still needs a sheet.
+                # Manual scan skips stability wait and the skew guard.
                 with self._lock:
                     self._gate_state = "scanning"
                     self._last_scan_ts = now
                 return True
+            if gate.skew.get("level") == "severe":
+                # Auto-scan is held until the user straightens the sheet.
+                with self._lock:
+                    if self._gate_state == "idle":
+                        self._gate_state = "detected"
+                        self._gate_since = now
+                return False
             with self._lock:
                 self._last_ok_ts = now
                 self._last_corners = None if gate.corners is None else np.array(gate.corners, copy=True)
@@ -462,7 +482,9 @@ class LiveScanController:
                 with self._lock:
                     gate_state = self._gate_state
                 if gate.ok:
-                    if gate_state == "arming":
+                    if gate.skew.get("level") == "severe":
+                        self._set_status("skew", "Miring, sesuaikan kamera.", gate.corners)
+                    elif gate_state == "arming":
                         self._set_status("detected", "Lembar terdeteksi, tahan sebentar...", gate.corners)
                     elif gate_state == "cooldown":
                         self._set_status("detected", "Angkat lembar untuk scan berikutnya.", gate.corners)
@@ -483,4 +505,5 @@ __all__ = [
     "LiveSnapshot",
     "MarkerGate",
     "corners_close",
+    "quick_marker_check",
 ]
