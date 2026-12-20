@@ -22,7 +22,7 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
-from modules.image_preprocessing import PreprocessingResult
+from modules.image_preprocessing import ImagePreprocessor, PreprocessingResult
 from modules.paper_detection import PaperDetector
 
 logger = logging.getLogger(__name__)
@@ -82,40 +82,34 @@ _GATE_DETECTOR = PaperDetector()
 
 
 def quick_marker_check(frame: np.ndarray, max_dim: int = GATE_MAX_DIM) -> MarkerGate:
-    """Cheap marker gate shared by Live Scan and the Upload/Camera UI."""
+    """Marker gate shared by Live Scan and the Upload/Camera UI.
+
+    The gate intentionally uses the same preprocessing as the pipeline.  A
+    lighter check used to classify a badly skewed photo as only moderately
+    tilted because it could not resolve the marker holes at low resolution.
+    """
     try:
+        # Bound very large video frames before the full preprocessing path.
         h, w = frame.shape[:2]
-        scale = min(1.0, float(max_dim) / float(max(h, w)))
-        if scale < 1.0:
-            small = cv2.resize(
-                frame, (max(1, int(w * scale)), max(1, int(h * scale))),
-                interpolation=cv2.INTER_AREA,
-            )
-        else:
-            small = frame
-        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY) if small.ndim == 3 else small.copy()
-        gray = cv2.GaussianBlur(gray, (3, 3), 0)
-        gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
-        threshold = cv2.adaptiveThreshold(
-            gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 31, 7
-        )
-        edges = cv2.Canny(gray, 50, 150)
-        prep = PreprocessingResult(
-            original=small, gray=gray, blurred=gray, edges=edges,
-            threshold=threshold, enhanced_gray=gray, intermediate_images={},
-        )
+        scale = min(1.0, float(max_dim * 2) / float(max(h, w)))
+        small = cv2.resize(
+            frame, (max(1, int(w * scale)), max(1, int(h * scale))),
+            interpolation=cv2.INTER_AREA,
+        ) if scale < 1.0 else frame
+        prep = ImagePreprocessor().preprocess(small)
         det = _GATE_DETECTOR._detect_via_registration_markers(prep)
         if not det.success or det.corners is None:
             return MarkerGate(False, message="Marker registrasi belum lengkap.")
+        gh, gw = prep.gray.shape[:2]
         pts = np.asarray(det.corners, dtype=np.float32).reshape(4, 2)
-        area = abs(float(cv2.contourArea(pts))) / float(small.shape[0] * small.shape[1])
+        area = abs(float(cv2.contourArea(pts))) / float(gh * gw)
         confidence = float(getattr(det, "confidence", 0.0) or 0.0)
         if area < GATE_MIN_AREA_RATIO or confidence < GATE_MIN_CONFIDENCE:
-            return MarkerGate(False, message="Marker belum lengkap.", pixel_corners=pts, shape=small.shape[:2])
-        norm = pts / np.array([small.shape[1], small.shape[0]], dtype=np.float32)
+            return MarkerGate(False, message="Marker belum lengkap.", pixel_corners=pts, shape=(gh, gw))
+        norm = pts / np.array([gw, gh], dtype=np.float32)
         return MarkerGate(
             True, corners=norm, area_ratio=area, pixel_corners=pts,
-            shape=small.shape[:2],
+            shape=(gh, gw),
         )
     except Exception as exc:
         logger.debug("marker gate error: %s", exc)

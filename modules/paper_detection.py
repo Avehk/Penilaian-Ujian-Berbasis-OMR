@@ -109,12 +109,15 @@ class PaperDetector:
             # markers are dark squares -> should appear as white blobs in INV
             # close/open to consolidate
             th2 = cv2.morphologyEx(th, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8), iterations=2)
-            contours, _ = cv2.findContours(th2, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+            contours, hierarchy = cv2.findContours(th2, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+            if hierarchy is None:
+                continue
+            hierarchy = hierarchy[0]
 
             marker_candidates = []
             min_a = total_area * 0.00012
             max_a = total_area * 0.03
-            for cnt in contours:
+            for idx, cnt in enumerate(contours):
                 area = cv2.contourArea(cnt)
                 if not (min_a < area < max_a):
                     continue
@@ -129,6 +132,20 @@ class PaperDetector:
                 hull_a = cv2.contourArea(hull) + 1e-6
                 solidity = area / hull_a
                 if extent < 0.35 or solidity < 0.55:
+                    continue
+                # A printed registration marker is a black square with a white
+                # ring and a black core.  Requiring an inner hole rejects dark
+                # blobs from shadows or paper edges, which otherwise win the
+                # corner selection on side-lit photos.
+                child = hierarchy[idx][2]
+                has_hole = False
+                while child != -1:
+                    child_area = cv2.contourArea(contours[child])
+                    if 0.05 * area < child_area < 0.60 * area:
+                        has_hole = True
+                        break
+                    child = hierarchy[child][0]
+                if not has_hole:
                     continue
                 cx, cy = x + cw // 2, y + ch // 2
                 marker_candidates.append({"x": cx, "y": cy, "w": cw, "h": ch, "area": area})

@@ -24,6 +24,8 @@ def make_sheet() -> np.ndarray:
     w, h = 960, 680
     img = np.full((h, w, 3), 255, dtype=np.uint8)
     inset, size = 40, 40
+    ring = max(2, int(size * 0.18))
+    core = max(1, int(size * 0.34))
     for x, y in (
         (inset, inset),
         (w - inset - size, inset),
@@ -31,6 +33,10 @@ def make_sheet() -> np.ndarray:
         (inset, h - inset - size),
     ):
         cv2.rectangle(img, (x, y), (x + size, y + size), (0, 0, 0), -1)
+        cv2.rectangle(img, (x + ring, y + ring),
+                      (x + size - ring, y + size - ring), (255, 255, 255), -1)
+        cv2.rectangle(img, (x + core, y + core),
+                      (x + size - core, y + size - core), (0, 0, 0), -1)
     return img
 
 

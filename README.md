@@ -124,7 +124,7 @@ Setelah berjalan, buka URL yang ditampilkan Streamlit (biasanya `http://localhos
 ## Kalibrasi & Keterbatasan
 
 Akurasi OMR sangat dipengaruhi kualitas cetak/foto (pencahayaan, fokus, sudut, resolusi, kerapatan isian). Jika hasil kurang akurat:
-- Pastikan 4 marker sudut terlihat jelas.
+- Pastikan 4 marker sudut terlihat jelas. Marker cetak berbentuk kotak hitam berlubang; deteksi memakai lubang ini agar gumpalan bayangan tidak salah dikenali sebagai marker.
 - Gunakan foto tegak lurus, terang, dan tajam (hindari blur/bayangan).
 - Foto dari samping sedikit masih diproses; bila kemiringan melewati batas, aplikasi memberi peringatan dan menahan proses sampai foto diganti atau dipaksa.
 - Isi bulatan penuh dan gelap; hapus bersih jika mengganti jawaban.
