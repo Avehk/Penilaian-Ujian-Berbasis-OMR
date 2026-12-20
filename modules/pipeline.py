@@ -307,52 +307,6 @@ class OMRPipeline:
             refined[qn] = npts
         return refined
 
-    def _refine_grid_alignment(
-        self,
-        analysis_img: np.ndarray,
-        centers_map: Dict[int, List[Tuple[int, int]]],
-        radius: int,
-        max_shift: int,
-    ) -> Dict[int, List[Tuple[int, int]]]:
-        """Fit one small global correction to all expected bubble centres.
-
-        Used only for skewed photos.  A coarse per-centre search is turned
-        into an affine correction when enough centres agree, then a short
-        local refinement is applied again.  Straight photos keep the original
-        per-centre refinement so their calibrated accuracy is unchanged.
-        """
-        coarse = self._refine_centers(analysis_img, centers_map, radius, max_shift)
-        src, dst = [], []
-        for qn, pts in centers_map.items():
-            for (ox, oy), (nx, ny) in zip(pts, coarse.get(qn, [])):
-                if abs(nx - ox) <= max_shift and abs(ny - oy) <= max_shift:
-                    src.append([ox, oy])
-                    dst.append([nx, ny])
-        if len(src) >= 12:
-            try:
-                M, inliers = cv2.estimateAffinePartial2D(
-                    np.float32(src), np.float32(dst),
-                    method=cv2.RANSAC,
-                    ransacReprojThreshold=max(2.0, radius * 0.25),
-                )
-                if M is not None and inliers is not None:
-                    good = int(inliers.sum())
-                    if good >= max(8, int(0.6 * len(src))):
-                        aligned = {}
-                        for qn, pts in centers_map.items():
-                            arr = np.float32(pts).reshape(-1, 1, 2)
-                            mapped = cv2.transform(arr, M).reshape(-1, 2)
-                            aligned[qn] = [
-                                (int(round(x)), int(round(y))) for x, y in mapped
-                            ]
-                        return self._refine_centers(
-                            analysis_img, aligned, radius,
-                            max_shift=max(3, radius // 3),
-                        )
-            except Exception:
-                pass
-        return coarse
-
     def process(self, image_source, full_visualization: bool = False) -> PipelineResult:
         result = PipelineResult(success=False)
         try:
@@ -471,19 +425,13 @@ class OMRPipeline:
             qmap = {}
             for qn, pts in layout.question_bubble_coords.items():
                 qmap[qn] = [(int(px * sx), int((PDF_H - py) * sy)) for px, py in pts]
-            # Straight photos keep the calibrated local refinement.  Skewed
-            # photos first get one global affine correction fitted from the
-            # agreed local shifts, which fixes drift that grows toward the
-            # far edge of a strongly perspective sheet.
-            if skew_info["level"] == "normal":
-                qmap = self._refine_centers(
-                    analysis_gray, qmap, ans_r, max_shift=max(4, ans_r // 3)
-                )
-            else:
-                qmap = self._refine_grid_alignment(
-                    analysis_gray, qmap, ans_r, max_shift=max(10, ans_r)
-                )
-                result.warnings.append("Pemetaan grid disesuaikan karena foto miring.")
+            # Every photo uses the same calibrated local refinement.  A global
+            # affine correction was tried for skewed photos, but on real
+            # side-angle shots it moved the grid further away from the printed
+            # bubbles instead of closer, so it is no longer applied.
+            qmap = self._refine_centers(
+                analysis_gray, qmap, ans_r, max_shift=max(4, ans_r // 3)
+            )
             result.bubble_centers_map = qmap
 
             if full_visualization:

@@ -57,7 +57,9 @@ project/
 │   ├── history.py
 │   └── settings.py
 ├── tests/
-│   └── test_live_scan.py        (gate marker, state machine, guard kemiringan)
+│   ├── test_live_scan.py        (gate marker, state machine, guard kemiringan)
+│   ├── test_perspective_angles.py (akurasi pipeline pada lembar miring)
+│   └── test_grid_alignment.py   (refinement lokal, tanpa koreksi afin global)
 ├── tools/
 │   └── evaluate_rotation_360.py (uji rotasi 0–360° + kemiringan & bayangan)
 └── data/
