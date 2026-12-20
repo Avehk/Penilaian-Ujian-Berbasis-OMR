@@ -69,6 +69,15 @@ def _skew_for_image(data) -> dict:
         return {}
 
 
+def _quality_warnings(data) -> list:
+    """Pre-flight quality warnings for uploaded images."""
+    try:
+        img = ImagePreprocessor().load_image(data)
+        return list(ImagePreprocessor().check_image_quality(img).get("warnings", []))
+    except Exception:
+        return []
+
+
 def _show_quality(data: bytes, cam_key: int):
     try:
         preprocessor = ImagePreprocessor()
@@ -291,6 +300,14 @@ def _render_upload(tmpl):
             st.info("Proses ditahan. Ganti foto atau centang paksa bila tetap ingin memproses.")
     if moderate and not severe:
         st.warning("Foto agak miring: " + ", ".join(moderate) + ". Hasil mungkin kurang akurat.")
+
+    quality_warnings = []
+    for _, raw in file_items:
+        for warning in _quality_warnings(raw):
+            if warning not in quality_warnings:
+                quality_warnings.append(warning)
+    for warning in quality_warnings:
+        st.warning("Kualitas foto: " + warning.rstrip(".") + ".")
 
     st.write(f"{len(file_items)} file siap diproses.")
     with st.expander("Pratinjau", expanded=len(file_items) <= 4):

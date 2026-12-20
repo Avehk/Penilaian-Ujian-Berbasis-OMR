@@ -93,7 +93,7 @@ Setelah berjalan, buka URL yang ditampilkan Streamlit (biasanya `http://localhos
 ### Catatan Kamera
 - Fitur kamera menggunakan input kamera browser. Browser akan meminta **izin akses kamera**.
 - `st.camera_input` mengambil **satu foto jepretan**, bukan scan video berkelanjutan. Resolusi ditentukan browser, sehingga foto HD yang di-upload biasanya lebih akurat.
-- Sebelum memproses, aplikasi menampilkan **pra-cek kualitas** (ketajaman, pencahayaan, resolusi) beserta saran dan tombol ambil ulang.
+- Sebelum memproses, aplikasi menampilkan **pra-cek kualitas** (ketajaman, pencahayaan, resolusi) untuk upload dan kamera, beserta saran dan tombol ambil ulang.
 - **Live Scan** memakai WebRTC: preview kamera berjalan terus, tetapi tiap lembar hanya diproses sekali setelah 4 marker stabil ±1 detik. Proses OMR berjalan di thread terpisah agar preview tidak beku. Tekan **Simpan hasil** untuk memasukkannya ke daftar hasil.
 - Kamera browser hanya bisa diakses dari konteks aman: `localhost` diperbolehkan, tetapi akses dari HP/IP LAN memerlukan **HTTPS** (mis. tunnel atau Streamlit Cloud). Streamlit Cloud kadang memerlukan **TURN server** agar WebRTC tersambung; mode Kamera tetap tersedia sebagai cadangan.
 
