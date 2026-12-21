@@ -8,7 +8,7 @@ Skrip ini TIDAK menjalankan ulang OMR dan TIDAK mengubah artefak lama. Sumber:
   - V_2_ablation.json              (2 konfigurasi x 400 soal)
   - VII_1_sudut_perspektif.json    (salinan artefak uji sudut; 43 kombinasi)
   - VII_1_pembacaan_foto_nyata.json + VII_1_ringkasan_pembacaan_foto.json
-                                   (run ulang 21 foto nyata dengan per_question)
+                                   (run ulang foto nyata yang tersedia dengan per_question)
 
 Keluaran baru:
   - VII_ringkasan_pembacaan.json

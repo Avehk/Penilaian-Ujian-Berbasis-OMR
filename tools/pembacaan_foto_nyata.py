@@ -1,4 +1,4 @@
-"""Uji ulang pembacaan 21 foto nyata untuk mengukur keberhasilan/gagal baca.
+"""Uji ulang pembacaan foto nyata yang tersedia untuk mengukur keberhasilan/gagal baca.
 
 Tidak mengubah pipeline maupun ambang. Menyimpan artefak baru berawalan VII_1_
 tanpa menimpa V_5_evaluasi_foto_nyata.json:
@@ -163,6 +163,7 @@ def main():
         grp = [by_kode[k] for k in kodes if k in by_kode and by_kode[k].get("success")]
         if not grp:
             continue
+        hadir = [r["kode"] for r in grp]
         n_soal = sum(r["total_soal"] for r in grp)
         valid = sum(r["terbaca_valid"] for r in grp)
         sesuai = sum(r["correct"] for r in grp)
@@ -171,7 +172,7 @@ def main():
         ganda = sum(r["multiple"] for r in grp)
         ragu = sum(r["uncertain"] for r in grp)
         summary.append(dict(
-            situasi=nama, jumlah_foto=len(grp), kode=",".join(kodes), total_soal=n_soal,
+            situasi=nama, jumlah_foto=len(grp), kode=",".join(hadir), total_soal=n_soal,
             terbaca_valid=valid, sesuai_kunci=sesuai, beda_kunci=beda,
             tidak_terbaca=blank, terbaca_ganda=ganda, ragu=ragu,
             gagal_baca=blank + ganda + ragu,
@@ -224,7 +225,7 @@ def main():
     ax.set_xticklabels(kodes, fontsize=8, rotation=45)
     ax.set_ylim(0, 106)
     ax.set_ylabel("Persentase soal per foto (%)", fontsize=10)
-    ax.set_title("Persentase keberhasilan dan kegagalan membaca isian per foto nyata (21 foto, 420 soal)",
+    ax.set_title(f"Persentase keberhasilan dan kegagalan membaca isian per foto nyata ({len(ok)} foto, {n_all} soal)",
                  fontsize=11, fontweight="bold")
     ax.grid(axis="y", alpha=0.3)
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=3, fontsize=8, frameon=False)
