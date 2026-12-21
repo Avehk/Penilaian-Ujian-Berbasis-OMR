@@ -85,7 +85,7 @@ def show():
     st.divider()
     st.subheader("Tabel Hasil")
     filter_label = st.selectbox(
-        "Filter status", ["Semua", "Berhasil", "Gagal", "Perlu ditinjau"], horizontal=True,
+        "Filter status", ["Semua", "Berhasil", "Gagal", "Perlu ditinjau"],
     )
     if filter_label == "Berhasil":
         shown = successful

@@ -53,6 +53,9 @@ def main():
         "id": "default", "title": "Ujian Tengah Semester Pengolahan Citra Digital",
         "num_questions": 20, "num_options": 5, "option_labels": ["A", "B", "C", "D", "E"],
         "answer_key": {str(i): "ABCDE"[i % 5] for i in range(1, 21)},
+        "instructions": "Gunakan pensil 2B. Isi bulatan sepenuhnya.",
+        "created_at": "2026-12-21T00:00:00+00:00",
+        "schema_version": "1.0",
     })
     rows = []
     files = sorted([p for p in FOTO.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png")])
