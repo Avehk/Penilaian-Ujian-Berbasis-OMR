@@ -1,10 +1,9 @@
 """
 Scan & Grading page — capture/upload on the left, results on the right.
 
-Three input modes are supported: image upload, a single camera capture, and
-Live Scan (a real-time camera stream handled by streamlit-webrtc).  The OMR
-pipeline itself is unchanged; this module only arranges presentation and the
-background worker that decides when a frame should be graded.
+Halaman ini mendukung dua mode masukan: unggah gambar dan satu jepretan
+kamera.  Pipeline OMR sendiri tidak berubah; modul ini hanya mengatur
+presentasi dan penahan kemiringan sebelum proses penuh dijalankan.
 """
 import io
 from datetime import datetime
@@ -17,14 +16,13 @@ from modules.alur_utama import OMRPipeline
 from modules.tahap_01_proses_gambar import ImagePreprocessor
 from modules.tahap_06_visualisasi import Visualizer
 from modules.tahap_08_simpan_data import StorageManager
-from modules.scan_kamera import LiveScanController, quick_marker_check
+from modules.cek_marker import quick_marker_check
 from modules import navigasi, tampilan
 
 storage = StorageManager()
 visualizer = Visualizer()
 
-SOURCE_MODES = ("Unggah Gambar", "Kamera", "Live Scan")
-LIVE_WEBRTC_KEY = "omr_live_scan"
+SOURCE_MODES = ("Unggah Gambar", "Kamera")
 
 STAGE_GROUPS = (
     ("1. Praproses Gambar", (
@@ -59,17 +57,6 @@ STAGE_LABELS = {
     "annotation": "9. Membuat anotasi",
     "complete": "Selesai",
 }
-
-LIVE_STATUS_LABELS = {
-    "idle": "Siaga",
-    "no_sheet": "Mencari lembar",
-    "detected": "Lembar terdeteksi",
-    "skew": "Miring",
-    "scanning": "Memproses",
-    "success": "Selesai",
-    "error": "Perlu perhatian",
-}
-
 
 def _friendly_error(msg: str) -> str:
     low = (msg or "").lower()
@@ -399,159 +386,6 @@ def _render_camera(tmpl):
             _process_batch([("camera.jpg", data)], tmpl, True)
 
 
-def _get_live_controller(tmpl, tmpl_dict) -> LiveScanController:
-    controller = st.session_state.get("live_scan_controller")
-    if controller is None:
-        controller = LiveScanController()
-        st.session_state["live_scan_controller"] = controller
-    controller.set_context(
-        template=tmpl,
-        template_id=str(tmpl_dict.get("id") or tmpl.title),
-        runner=lambda frame, name: _run_one(frame, name, tmpl, False),
-    )
-    return controller
-
-
-def _render_live_input(tmpl, tmpl_dict):
-    controller = _get_live_controller(tmpl, tmpl_dict)
-
-    auto = st.toggle(
-        "Pindai otomatis per lembar",
-        value=bool(st.session_state.get("live_auto", True)),
-        key="live_auto",
-    )
-    controller.set_auto(auto)
-    interval = st.slider(
-        "Jeda minimal antar scan (detik)",
-        min_value=2, max_value=10,
-        value=int(st.session_state.get("live_min_interval", 3)),
-        key="live_min_interval",
-    )
-    controller.set_min_interval(interval)
-
-    st.markdown(
-        """
-        <div class="omr-panel">
-          <b>Panduan Live Scan</b>
-          <ul class="omr-muted" style="margin:8px 0 0 18px; padding:0;">
-            <li>Klik <b>START</b>, lalu arahkan kamera ke lembar jawaban.</li>
-            <li>Tahan lembar ±1 detik setelah keempat marker terlihat.</li>
-            <li>Angkat lembar untuk memindai lembar berikutnya.</li>
-            <li><b>Scan Sekarang</b> melewati tunggu 1 detik, tetapi marker tetap harus terlihat.</li>
-          </ul>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    try:
-        import av
-        from streamlit_webrtc import WebRtcMode, webrtc_streamer
-    except ImportError as exc:
-        st.error("Live Scan membutuhkan paket `streamlit-webrtc`. Jalankan: pip install -r requirements.txt")
-        st.caption(f"Detail: {exc}")
-        st.info("Mode Unggah Gambar dan Kamera tetap dapat digunakan.")
-        return
-
-    def on_frame(frame):
-        img = frame.to_ndarray(format="bgr24")
-        controller.push_frame(img)
-        preview = controller.preview(img)
-        return av.VideoFrame.from_ndarray(preview, format="bgr24")
-
-    ctx = webrtc_streamer(
-        key=LIVE_WEBRTC_KEY,
-        mode=WebRtcMode.SENDRECV,
-        video_frame_callback=on_frame,
-        on_video_ended=controller.stop,
-        rtc_configuration={
-            "iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]
-        },
-        media_stream_constraints={
-            "video": {
-                "width": {"ideal": 1280},
-                "height": {"ideal": 720},
-                "frameRate": {"ideal": 20, "max": 30},
-                "facingMode": "environment",
-            },
-            "audio": False,
-        },
-        media_toggle_controls=False,
-        sendback_audio=False,
-    )
-
-    if ctx.state.playing:
-        controller.start()
-    else:
-        controller.stop()
-        st.info("Klik **START** pada kamera di atas untuk memulai Live Scan.")
-
-    c1, c2 = st.columns(2)
-    with c1:
-        if st.button(
-            "Pindai Sekarang", type="primary", width="stretch",
-            disabled=not ctx.state.playing, key="live_scan_now",
-        ):
-            controller.request_scan()
-            st.caption("Permintaan scan dicatat; berjalan setelah marker terlihat.")
-    with c2:
-        st.caption("Kamera: **aktif**" if ctx.state.playing else "Kamera: **belum aktif**")
-
-
-@st.fragment(run_every="1s")
-def _live_status_fragment():
-    """Poll the background worker without re-rendering the whole result view."""
-    controller = st.session_state.get("live_scan_controller")
-    if controller is None:
-        st.info("Live scan belum disiapkan.")
-        return
-    snap = controller.snapshot()
-    label = LIVE_STATUS_LABELS.get(snap.status, snap.status)
-    st.markdown(f'<div class="omr-file">Status: {label}</div>', unsafe_allow_html=True)
-    st.caption(snap.message)
-    if snap.result_id and snap.result_id != st.session_state.get("live_result_id", 0):
-        st.session_state["live_result_id"] = snap.result_id
-        st.rerun()
-
-
-def _render_live_result(tmpl):
-    _live_status_fragment()
-    controller = st.session_state.get("live_scan_controller")
-    if controller is None:
-        st.info("Buka mode Live Scan untuk menyiapkan kamera.")
-        return
-
-    snap = controller.snapshot()
-    if snap.result is None:
-        st.info("Belum ada hasil. Arahkan lembar ke kamera atau klik **Pindai Sekarang**.")
-        return
-
-    out = snap.result
-    s = out.get("summary", {}) or {}
-    if not snap.saved:
-        if s.get("processing_status") == "success":
-            if st.button(
-                "Simpan hasil", type="primary", width="stretch",
-                key=f"live_save_{snap.result_id}",
-            ):
-                _commit_output(out, tmpl, out.get("source_bytes"))
-                controller.mark_saved(snap.result_id)
-                st.rerun()
-        else:
-            st.warning("Lembar ini tidak terbaca otomatis. Simpan hanya jika ingin ditinjau manual.")
-            if st.button(
-                "Simpan sebagai perlu tinjau", width="stretch",
-                key=f"live_save_review_{snap.result_id}",
-            ):
-                _commit_output(out, tmpl, out.get("source_bytes"))
-                controller.mark_saved(snap.result_id)
-                st.rerun()
-    else:
-        st.success("Hasil sudah disimpan pada sesi ini.")
-
-    _render_results([out], tmpl)
-
-
 def _render_saved_results(tmpl):
     outputs = st.session_state.get("last_scan_outputs", [])
     if not outputs:
@@ -619,7 +453,7 @@ def _render_results(outputs, tmpl):
     with tab_stage:
         viz = out.get("viz") or s.get("viz_stages") or {}
         if not viz:
-            st.info("Live Scan memakai mode ringkas; tahap PCD tidak disimpan. Gunakan Unggah/Kamera untuk tahap lengkap.")
+            st.info("Gambar tahap PCD tidak tersimpan untuk lembar ini.")
         for title, keys in STAGE_GROUPS:
             images = [(label, viz[k]) for label, k in keys if k in viz]
             if not images:
@@ -694,37 +528,26 @@ def show():
         default=st.session_state.get("scanner_source", SOURCE_MODES[0]),
         key="scanner_source",
     )
-    if mode != "Live Scan":
-        controller = st.session_state.get("live_scan_controller")
-        if controller is not None:
-            controller.stop()
-
-    columns = st.columns([1.15, 1] if mode == "Live Scan" else [1, 1], gap="large")
+    columns = st.columns([1, 1], gap="large")
     left, right = columns
 
     with left:
         st.subheader("Input lembar jawaban")
-        if mode != "Live Scan":
-            st.checkbox(
-                "Simpan gambar tiap tahap ke folder data/scans",
-                value=bool(st.session_state.get("simpan_tahap", False)),
-                key="simpan_tahap",
-                help="Menyimpan urutan gambar proses (gambar asli, grayscale, blur, ambang, tepi, dst.) dengan nama berurutan.",
-            )
-        if mode == "Unggah Gambar":
-            st.caption("Gunakan lembar jawaban PDF dari aplikasi ini. Empat marker sudut harus terlihat.")
-            _render_upload(tmpl)
-        elif mode == "Kamera":
+        st.checkbox(
+            "Simpan gambar tiap tahap ke folder data/scans",
+            value=bool(st.session_state.get("simpan_tahap", False)),
+            key="simpan_tahap",
+            help="Menyimpan urutan gambar proses (gambar asli, grayscale, blur, ambang, tepi, dst.) dengan nama berurutan.",
+        )
+        if mode == "Kamera":
             _render_camera(tmpl)
         else:
-            _render_live_input(tmpl, tmpl_dict)
+            st.caption("Gunakan lembar jawaban PDF dari aplikasi ini. Empat marker sudut harus terlihat.")
+            _render_upload(tmpl)
 
     with right:
         st.subheader("Hasil pemrosesan")
-        if mode == "Live Scan":
-            _render_live_result(tmpl)
-        else:
-            _render_saved_results(tmpl)
+        _render_saved_results(tmpl)
 
 
 if __name__ == "__main__":

@@ -110,14 +110,14 @@ Aplikasi web untuk **membuat lembar jawaban ujian pilihan ganda (PDF A4)** dan
 ### Fitur
 - Pembuat Template (judul, jumlah soal, opsi, 1 kunci/soal, impor/ekspor JSON)
 - Pembuat PDF A4: 4 marker registrasi, kotak tulis manual Nama & Kelas, 3 kolom jawaban
-- Unggah/Kamera + Live Scan (pindai otomatis per lembar) + proses beberapa file sekaligus
+- Unggah/Kamera + proses beberapa file sekaligus
 - Alur proses: proses gambar (grayscale → blur → ambang → tepi) → deteksi kertas/marker → koreksi kemiringan → petakan bulatan → baca jawaban → nilai ujian
 - Opsi **Simpan gambar tiap tahap** ke folder `data/scans` dengan nama berurutan
 - **Deteksi isian bulatan otomatis** (tanpa ambang manual); ganda/ragu tidak ditebak → tinjau manual
 - Ekspor: CSV, JSON, PDF laporan individu/kelas, gambar teranotasi
 
 ### Teknologi
-Streamlit, streamlit-webrtc, OpenCV, NumPy, Pillow, ReportLab, Pandas, Matplotlib. Penyimpanan file lokal (tanpa database).
+Streamlit, OpenCV, NumPy, Pillow, ReportLab, Pandas, Matplotlib. Penyimpanan file lokal (tanpa database).
 
 ### Menjalankan lokal
 ```bash

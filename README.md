@@ -15,8 +15,7 @@ Semua pemrosesan berjalan **lokal di server Python** — tidak ada API eksternal
 - **Pindai & Nilai**:
   - Unggah gambar (JPG/JPEG/PNG), pratinjau, dan proses beberapa file sekaligus.
   - Ambil foto dari kamera browser (`st.camera_input`).
-  - **Live Scan**: kamera real-time via WebRTC; lembar dipindai otomatis saat 4 marker stabil, dengan tombol `Pindai Sekarang` sebagai cadangan. Hasil baru disimpan setelah dikonfirmasi.
-  - **Penahan kemiringan**: foto agak miring tetap diproses dengan peringatan; foto terlalu miring dari samping ditahan dengan opsi ambil ulang atau paksa proses. Di Live Scan, pindai otomatis ditahan dan overlay meminta kamera dirapikan.
+  - **Penahan kemiringan**: foto agak miring tetap diproses dengan peringatan; foto terlalu miring dari samping ditahan dengan opsi ambil ulang atau paksa proses.
   - **Tab Tahap PCD** menampilkan urutan proses dalam bahasa Indonesia: `1.1 Gambar Asli`, `1.2 Grayscale (Keabuan)`, `1.3 Blur (Penghalusan)`, `1.4 Ambang Biner`, `1.5 Tepi (Canny)`, `2.1 Kontur`, `2.2 Kertas Terdeteksi`, `3.1 Hasil Koreksi Miring`, `4.1 Grid Bulatan`, `4.2 Anotasi`.
   - Opsi **Simpan gambar tiap tahap** menyimpan gambar proses ke `data/scans/tahap_<waktu>_<nama>/` dengan nama berurutan `tahap_01_gambar_asli.png` sampai `tahap_10_anotasi.png`.
 - **Alur OMR (OpenCV/NumPy)**: proses gambar → deteksi kertas/marker → koreksi kemiringan → petakan bulatan → baca jawaban → nilai ujian → visualisasi/laporan.
@@ -48,7 +47,7 @@ project/
 │   ├── tahap_08_simpan_data.py    (penyimpanan lokal)
 │   ├── buat_template.py           (pembuat template ujian)
 │   ├── cetak_pdf.py               (pembuat lembar jawaban PDF)
-│   ├── scan_kamera.py             (Live Scan: kamera real-time, gate marker, worker)
+│   ├── cek_marker.py              (pemeriksaan cepat marker untuk pre-flight foto)
 │   ├── navigasi.py                (kerangka & navigasi halaman)
 │   └── tampilan.py                (helper tampilan)
 ├── tema/
@@ -63,7 +62,6 @@ project/
 │   ├── riwayat.py
 │   └── pengaturan.py
 ├── tests/
-│   ├── test_pemindaian_langsung.py (gate marker, state machine, penahan kemiringan)
 │   ├── test_sudut_perspektif.py    (akurasi alur pada lembar miring)
 │   └── test_keselarasan_grid.py    (penyetelan lokal, tanpa koreksi afin global)
 ├── tools/
@@ -99,8 +97,7 @@ project/
 
 - Python 3.9+ (disarankan 3.10/3.11)
 - Dependensi ada di `requirements.txt`:
-  - `streamlit`, `streamlit-webrtc`, `opencv-python-headless`, `numpy`, `Pillow`, `reportlab`, `pandas`, `matplotlib`
-  - `streamlit-webrtc` dipakai Live Scan; `aiortc` dan `av` terpasang otomatis sebagai dependensinya. Unggah dan `st.camera_input` tetap berfungsi tanpa WebRTC.
+  - `streamlit`, `opencv-python-headless`, `numpy`, `Pillow`, `reportlab`, `pandas`, `matplotlib`
 
 ---
 
@@ -120,8 +117,7 @@ Setelah berjalan, buka URL yang ditampilkan Streamlit (biasanya `http://localhos
 - Fitur kamera menggunakan input kamera browser. Browser akan meminta **izin akses kamera**.
 - `st.camera_input` mengambil **satu foto jepretan**, bukan pindaian video berkelanjutan. Resolusi ditentukan browser, sehingga foto HD yang diunggah biasanya lebih akurat.
 - Sebelum memproses, aplikasi menampilkan **pra-cek kualitas** (ketajaman, pencahayaan, resolusi) untuk unggah dan kamera, beserta saran dan tombol ambil ulang.
-- **Live Scan** memakai WebRTC: pratinjau kamera berjalan terus, tetapi tiap lembar hanya diproses sekali setelah 4 marker stabil ±1 detik. Proses OMR berjalan di thread terpisah agar pratinjau tidak beku. Tekan **Simpan hasil** untuk memasukkannya ke daftar hasil.
-- Kamera browser hanya bisa diakses dari konteks aman: `localhost` diperbolehkan, tetapi akses dari HP/IP LAN memerlukan **HTTPS** (mis. tunnel atau Streamlit Cloud). Streamlit Cloud kadang memerlukan **TURN server** agar WebRTC tersambung; mode Kamera tetap tersedia sebagai cadangan.
+- Kamera browser hanya bisa diakses dari konteks aman: `localhost` diperbolehkan, tetapi akses dari HP/IP LAN memerlukan **HTTPS** (mis. tunnel atau Streamlit Cloud).
 
 ### Format Gambar yang Didukung
 - Unggah: **JPG, JPEG, PNG**
@@ -134,7 +130,7 @@ Setelah berjalan, buka URL yang ditampilkan Streamlit (biasanya `http://localhos
 2. **Template Ujian** → isi judul, jumlah soal, opsi, dan **satu kunci jawaban per soal** → simpan/ekspor JSON.
 3. **Lembar Jawaban** → buat PDF A4 → unduh → cetak.
 4. Peserta menulis **Nama** dan **Kelas** pada kotak yang disediakan, lalu mengisi jawaban (1 pilihan per soal).
-5. **Pindai & Nilai** → pilih template → **Unggah**, **Kamera**, atau **Live Scan** → proses → simpan hasil → tinjau jawaban tidak pasti bila ada.
+5. **Pindai & Nilai** → pilih template → **Unggah** atau **Kamera** → proses → simpan hasil → tinjau jawaban tidak pasti bila ada.
 6. **Hasil & Laporan** → lihat detail → ekspor CSV/JSON/PDF/gambar teranotasi.
 
 ---
