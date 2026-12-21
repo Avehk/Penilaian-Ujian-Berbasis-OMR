@@ -12,13 +12,13 @@ from datetime import datetime
 import streamlit as st
 from PIL import Image
 
-from modules.template_builder import TemplateBuilder
-from modules.pipeline import OMRPipeline
-from modules.image_preprocessing import ImagePreprocessor
-from modules.visualization import Visualizer
-from modules.storage import StorageManager
-from modules.live_scan import LiveScanController, quick_marker_check
-from modules import shell, ui
+from modules.buat_template import TemplateBuilder
+from modules.alur_utama import OMRPipeline
+from modules.tahap_01_proses_gambar import ImagePreprocessor
+from modules.tahap_06_visualisasi import Visualizer
+from modules.tahap_08_simpan_data import StorageManager
+from modules.scan_kamera import LiveScanController, quick_marker_check
+from modules import navigasi, tampilan
 
 storage = StorageManager()
 visualizer = Visualizer()
@@ -27,11 +27,38 @@ SOURCE_MODES = ("Unggah Gambar", "Kamera", "Live Scan")
 LIVE_WEBRTC_KEY = "omr_live_scan"
 
 STAGE_GROUPS = (
-    ("Gambar & preprocessing", ("Original", "Grayscale", "Blur", "Threshold", "Edges")),
-    ("Deteksi marker & kertas", ("Contours", "Paper Detected")),
-    ("Koreksi perspektif", ("Warped",)),
-    ("Bubble & anotasi", ("Bubble Grid", "Annotated")),
+    ("1. Praproses Gambar", (
+        ("1.1 Gambar Asli", "original"),
+        ("1.2 Grayscale (Keabuan)", "gray"),
+        ("1.3 Blur (Penghalusan)", "blur"),
+        ("1.4 Ambang Biner", "threshold"),
+        ("1.5 Tepi (Canny)", "edges"),
+    )),
+    ("2. Deteksi Kertas & Marker", (
+        ("2.1 Kontur", "contours"),
+        ("2.2 Kertas Terdeteksi", "paper"),
+    )),
+    ("3. Koreksi Perspektif", (
+        ("3.1 Hasil Koreksi Miring", "warped"),
+    )),
+    ("4. Baca Jawaban & Anotasi", (
+        ("4.1 Grid Bulatan", "grid"),
+        ("4.2 Anotasi", "annotated"),
+    )),
 )
+
+STAGE_LABELS = {
+    "loading": "1. Memuat gambar",
+    "preprocessing": "2. Praproses gambar",
+    "paper_detection": "3. Deteksi kertas & marker",
+    "perspective_correction": "4. Koreksi kemiringan",
+    "thresholding": "5. Ambang biner",
+    "bubble_mapping": "6. Pemetaan bulatan",
+    "answer_recognition": "7. Membaca jawaban",
+    "grading": "8. Menilai ujian",
+    "annotation": "9. Membuat anotasi",
+    "complete": "Selesai",
+}
 
 LIVE_STATUS_LABELS = {
     "idle": "Siaga",
@@ -100,7 +127,7 @@ def _show_quality(data: bytes, cam_key: int):
 
 
 def _template_switcher(tmpl_dict: dict):
-    """Switch the active template without leaving the Scan page."""
+    """Ganti template aktif tanpa meninggalkan halaman pindai."""
     builder = TemplateBuilder()
     items = builder.list_templates()
     current_id = str(tmpl_dict.get("id", ""))
@@ -142,9 +169,9 @@ def _template_switcher(tmpl_dict: dict):
     if st.session_state.get("grading_results") and old and old != obj.title:
         st.session_state["template_switch_notice"] = (
             f"Hasil sebelumnya memakai template {old}. "
-            f"Scan berikutnya memakai {obj.title}."
+            f"Pindai berikutnya memakai {obj.title}."
         )
-    shell.activate_template(obj)
+    navigasi.activate_template(obj)
     st.session_state.pop("scanner_template_switch", None)
     st.rerun()
 
@@ -192,11 +219,11 @@ def _run_one(img_source, filename: str, tmpl, full_viz: bool) -> dict:
     if full_viz:
         warped_show = result.warped_color if result.warped_color is not None else result.warped
         for name, im in [
-            ("Original", result.original), ("Grayscale", result.gray), ("Blur", result.blurred),
-            ("Edges", result.edges), ("Contours", result.contours_img),
-            ("Paper Detected", result.paper_detected_img), ("Warped", warped_show),
-            ("Threshold", result.threshold_img), ("Bubble Grid", result.bubble_grid_img),
-            ("Annotated", result.annotated),
+            ("original", result.original), ("gray", result.gray), ("blur", result.blurred),
+            ("edges", result.edges), ("contours", result.contours_img),
+            ("paper", result.paper_detected_img), ("warped", warped_show),
+            ("threshold", result.threshold_img), ("grid", result.bubble_grid_img),
+            ("annotated", result.annotated),
         ]:
             if im is not None:
                 try:
@@ -229,6 +256,13 @@ def _commit_output(out: dict, tmpl, source_bytes: bytes = None) -> None:
     if raw:
         try:
             storage.save_scan_image(raw, summary.get("source_file", "scan"))
+        except Exception:
+            pass
+    if st.session_state.get("simpan_tahap") and out.get("viz"):
+        try:
+            summary["stage_folder"] = storage.save_stage_images(
+                out["viz"], summary.get("source_file", "scan")
+            )
         except Exception:
             pass
 
@@ -321,7 +355,7 @@ def _render_upload(tmpl):
     if severe:
         allow_process = bool(st.session_state.get("force_skew_upload", False))
     if allow_process and st.button(
-        f"Proses Scan ({len(file_items)} file)", type="primary", key="btn_proc"
+        f"Proses Pindai ({len(file_items)} file)", type="primary", key="btn_proc"
     ):
         _process_batch(file_items, tmpl, True)
     if st.button("Hapus Hasil Sesi", key="btn_clr"):
@@ -361,7 +395,7 @@ def _render_camera(tmpl):
             allow = bool(force)
         elif sk.get("level") == "moderate":
             st.warning(f"Foto agak miring (deviasi {sk['deviation']:.0f}°); hasil mungkin kurang akurat.")
-        if allow and st.button("Proses Scan", type="primary", key="btn_cam"):
+        if allow and st.button("Proses Pindai", type="primary", key="btn_cam"):
             _process_batch([("camera.jpg", data)], tmpl, True)
 
 
@@ -382,7 +416,7 @@ def _render_live_input(tmpl, tmpl_dict):
     controller = _get_live_controller(tmpl, tmpl_dict)
 
     auto = st.toggle(
-        "Scan otomatis per lembar",
+        "Pindai otomatis per lembar",
         value=bool(st.session_state.get("live_auto", True)),
         key="live_auto",
     )
@@ -455,7 +489,7 @@ def _render_live_input(tmpl, tmpl_dict):
     c1, c2 = st.columns(2)
     with c1:
         if st.button(
-            "Scan Sekarang", type="primary", width="stretch",
+            "Pindai Sekarang", type="primary", width="stretch",
             disabled=not ctx.state.playing, key="live_scan_now",
         ):
             controller.request_scan()
@@ -489,7 +523,7 @@ def _render_live_result(tmpl):
 
     snap = controller.snapshot()
     if snap.result is None:
-        st.info("Belum ada hasil. Arahkan lembar ke kamera atau klik **Scan Sekarang**.")
+        st.info("Belum ada hasil. Arahkan lembar ke kamera atau klik **Pindai Sekarang**.")
         return
 
     out = snap.result
@@ -521,7 +555,7 @@ def _render_live_result(tmpl):
 def _render_saved_results(tmpl):
     outputs = st.session_state.get("last_scan_outputs", [])
     if not outputs:
-        st.info("Belum ada hasil. Unggah gambar atau ambil foto, lalu klik Proses Scan.")
+        st.info("Belum ada hasil. Unggah gambar atau ambil foto, lalu klik Proses Pindai.")
     else:
         _render_results(outputs, tmpl)
 
@@ -539,18 +573,18 @@ def _render_results(outputs, tmpl):
         for w in s.get("warnings", []):
             st.caption(str(w))
         if st.button("Buka Hasil & Laporan", key="review_goto_results"):
-            shell.go("results")
+            navigasi.go("hasil_laporan")
         return
     if status != "success":
         st.error(_friendly_error(s.get("error_message", "")))
         with st.expander("Detail teknis"):
-            st.caption(f"Tahap: {s.get('stage_reached', '—')}")
+            st.caption(f"Tahap: {STAGE_LABELS.get(s.get('stage_reached', ''), s.get('stage_reached', '—'))}")
             st.code(s.get("error_message", "—"))
         for w in s.get("warnings", []):
             st.warning(str(w))
         return
 
-    tab_sum, tab_stage, tab_review = st.tabs(["Ringkasan", "Tahap PCD", "Review jawaban"])
+    tab_sum, tab_stage, tab_review = st.tabs(["Ringkasan", "Tahap PCD", "Tinjau jawaban"])
 
     with tab_sum:
         st.markdown(
@@ -578,7 +612,7 @@ def _render_results(outputs, tmpl):
                 unsafe_allow_html=True,
             )
             st.download_button(
-                "Download anotasi", ann, file_name=f"annotated_{s.get('timestamp', '')[:19].replace(':', '-')}.png",
+                "Unduh anotasi", ann, file_name=f"annotated_{s.get('timestamp', '')[:19].replace(':', '-')}.png",
                 mime="image/png", key=f"dl_{s.get('timestamp', '')}",
             )
 
@@ -587,7 +621,7 @@ def _render_results(outputs, tmpl):
         if not viz:
             st.info("Live Scan memakai mode ringkas; tahap PCD tidak disimpan. Gunakan Unggah/Kamera untuk tahap lengkap.")
         for title, keys in STAGE_GROUPS:
-            images = [(k, viz[k]) for k in keys if k in viz]
+            images = [(label, viz[k]) for label, k in keys if k in viz]
             if not images:
                 continue
             with st.expander(title, expanded=False):
@@ -616,25 +650,25 @@ def _render_results(outputs, tmpl):
                 corr[str(qn)] = None if sel == "(Kosong)" else sel
             if st.button("Terapkan koreksi", type="primary", key=f"scan_apply_{s.get('timestamp', '')}"):
                 try:
-                    from pages.results import _apply
+                    from pages.hasil_laporan import _apply
                     _apply(s, corr)
                     st.success("Koreksi diterapkan dan nilai dihitung ulang.")
                     st.rerun()
                 except Exception as exc:
                     st.error(f"Gagal menerapkan koreksi: {exc}")
             if st.button("Buka Hasil & Laporan", key="scan_goto_results"):
-                shell.go("results")
+                navigasi.go("hasil_laporan")
 
 
 def show():
-    st.header("Scan & Grading")
+    st.header("Pindai & Nilai")
     tmpl_dict = st.session_state.get("current_template")
     if not tmpl_dict:
         with st.container(border=True):
             st.markdown('<div class="omr-panel-title">Belum ada template aktif</div>', unsafe_allow_html=True)
             st.write("Aktifkan template terlebih dahulu agar jawaban dapat dinilai.")
             if st.button("Buka Template", type="primary"):
-                shell.go("templates")
+                navigasi.go("template_ujian")
         return
 
     try:
@@ -643,7 +677,7 @@ def show():
         st.error(f"Template tidak dapat dimuat: {exc}")
         return
 
-    ui.render_grading_context(
+    tampilan.render_grading_context(
         (
             tmpl_dict.get("title", "—"),
             tmpl_dict.get("num_questions", 0),
@@ -670,6 +704,13 @@ def show():
 
     with left:
         st.subheader("Input lembar jawaban")
+        if mode != "Live Scan":
+            st.checkbox(
+                "Simpan gambar tiap tahap ke folder data/scans",
+                value=bool(st.session_state.get("simpan_tahap", False)),
+                key="simpan_tahap",
+                help="Menyimpan urutan gambar proses (gambar asli, grayscale, blur, ambang, tepi, dst.) dengan nama berurutan.",
+            )
         if mode == "Unggah Gambar":
             st.caption("Gunakan lembar jawaban PDF dari aplikasi ini. Empat marker sudut harus terlihat.")
             _render_upload(tmpl)
@@ -687,4 +728,4 @@ def show():
 
 
 if __name__ == "__main__":
-    shell.run_page("scanner", show, show_sidebar_status=False)
+    navigasi.run_page("pemindai", show, show_sidebar_status=False)

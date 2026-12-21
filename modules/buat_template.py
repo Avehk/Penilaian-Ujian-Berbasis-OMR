@@ -1,5 +1,5 @@
 """
-template_builder.py - Exam template creation, validation, persistence, and
+buat_template.py - Exam template creation, validation, persistence, and
 retrieval for the OMR Exam Generator & Auto Grading System.
 
 An ExamTemplate captures everything about a particular exam: its metadata,
@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from modules.config import (
+from modules.pengaturan import (
     MAX_QUESTIONS,
     SCHEMA_VERSION,
     SUPPORTED_OPTIONS,

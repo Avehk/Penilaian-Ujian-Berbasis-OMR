@@ -42,12 +42,12 @@ class OMRPipeline:
         self._init_modules()
 
     def _init_modules(self):
-        from modules.image_preprocessing import ImagePreprocessor
-        from modules.paper_detection import PaperDetector
-        from modules.perspective_correction import PerspectiveCorrector
-        from modules.bubble_detection import BubbleDetector
-        from modules.grading import Grader
-        from modules.visualization import Visualizer
+        from modules.tahap_01_proses_gambar import ImagePreprocessor
+        from modules.tahap_02_deteksi_kertas import PaperDetector
+        from modules.tahap_03_koreksi_miring import PerspectiveCorrector
+        from modules.tahap_04_baca_jawaban import BubbleDetector
+        from modules.tahap_05_nilai_ujian import Grader
+        from modules.tahap_06_visualisasi import Visualizer
 
         self.preprocessor = ImagePreprocessor()
         self.paper_detector = PaperDetector()
@@ -59,7 +59,7 @@ class OMRPipeline:
     @staticmethod
     def _rotated_prep(prep, k: int):
         """Rotate every preprocessing image by k * 90 degrees (CCW)."""
-        from modules.image_preprocessing import PreprocessingResult
+        from modules.tahap_01_proses_gambar import PreprocessingResult
 
         def rot(arr):
             return np.rot90(arr, k).copy() if arr is not None else None
@@ -133,7 +133,7 @@ class OMRPipeline:
             mi = float(getattr(layout, "marker_inset", 16.0))
             # destination marker centers in CANONICAL image coords (origin top-left, A4 target)
             # Use same canonical as PerspectiveCorrector
-            from modules.perspective_correction import PerspectiveCorrector
+            from modules.tahap_03_koreksi_miring import PerspectiveCorrector
             W, H = PerspectiveCorrector.TARGET_WIDTH, PerspectiveCorrector.TARGET_HEIGHT
             PDF_W, PDF_H = 595.27, 841.89
             sx, sy = W / PDF_W, H / PDF_H
@@ -334,9 +334,9 @@ class OMRPipeline:
                     result.warnings.append(f"Viz contours: {e}")
 
             # Layout (needed for calibration and candidate scoring)
-            from modules.pdf_generator import PDFGenerator
+            from modules.cetak_pdf import PDFGenerator
             layout = PDFGenerator().get_layout_config(self.template)
-            from modules.perspective_correction import PerspectiveCorrector
+            from modules.tahap_03_koreksi_miring import PerspectiveCorrector
             TW, TH = PerspectiveCorrector.TARGET_WIDTH, PerspectiveCorrector.TARGET_HEIGHT
 
             # Detect: evaluate several candidates and keep the one whose answer grid aligns best.
@@ -351,7 +351,7 @@ class OMRPipeline:
             prep, detection, M, shift = chosen
             if shift:
                 result.warnings.append(f"Orientasi halaman dikoreksi otomatis ({shift * 90}°).")
-            from modules.paper_detection import PaperDetector
+            from modules.tahap_02_deteksi_kertas import PaperDetector
             skew_info = PaperDetector.analyze_skew(detection.corners)
             if skew_info["level"] == "moderate":
                 result.warnings.append(

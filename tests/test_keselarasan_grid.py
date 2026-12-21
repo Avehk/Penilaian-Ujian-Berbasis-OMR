@@ -2,7 +2,7 @@
 Regression checks for local bubble-centre refinement.
 
 No pytest dependency: run with
-    python tests/test_grid_alignment.py
+    python tests/test_keselarasan_grid.py
 
 The global affine correction for skewed photos used to pull the annotation grid
 away from the printed bubbles.  It has been removed; every photo now uses the
@@ -19,8 +19,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from modules.pipeline import OMRPipeline
-from modules.template_builder import TemplateBuilder
+from modules.alur_utama import OMRPipeline
+from modules.buat_template import TemplateBuilder
 
 
 def test_no_global_affine_refinement() -> None:

@@ -2,7 +2,7 @@
 Standalone checks for the Live Scan gate and state machine.
 
 No pytest dependency: run with
-    python tests/test_live_scan.py
+    python tests/test_pemindaian_langsung.py
 """
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from modules.live_scan import LiveScanController, MarkerGate, corners_close
-from modules.paper_detection import PaperDetector
+from modules.scan_kamera import LiveScanController, MarkerGate, corners_close
+from modules.tahap_02_deteksi_kertas import PaperDetector
 
 
 def make_sheet() -> np.ndarray:

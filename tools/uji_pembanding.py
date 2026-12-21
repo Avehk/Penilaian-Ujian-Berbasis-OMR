@@ -8,9 +8,9 @@ import numpy as np
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT))
 
-from modules.template_builder import TemplateBuilder
-from modules.pipeline import OMRPipeline
-from modules.image_preprocessing import ImagePreprocessor
+from modules.buat_template import TemplateBuilder
+from modules.alur_utama import OMRPipeline
+from modules.tahap_01_proses_gambar import ImagePreprocessor
 
 ASSETS = PROJECT / "report_assets"
 SHEETS = ASSETS / "sheets"

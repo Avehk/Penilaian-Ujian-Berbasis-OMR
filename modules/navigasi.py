@@ -1,9 +1,9 @@
 """
-Shared shell for the Streamlit app.
+Kerangka bersama aplikasi Streamlit.
 
-app.py calls setup_app() once, then defines an st.navigation() sidebar and
-runs the selected page. Each page file calls run_page(key, show) so it also
-works when opened directly (AppTest / Streamlit page routing).
+app.py memanggil setup_app() sekali, lalu membuat navigasi sidebar st.navigation
+dan menjalankan halaman terpilih. Tiap file halaman memanggil run_page(key, show)
+supaya tetap bisa dibuka langsung (AppTest / routing halaman Streamlit).
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import Callable, Optional
 
 import streamlit as st
 
-from modules import ui
+from modules import tampilan
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -76,25 +76,25 @@ def _prepare() -> None:
         if key not in st.session_state:
             st.session_state[key] = value
     st.session_state.pop("fill_threshold", None)
-    ui.apply_global_styles()
+    tampilan.apply_global_styles()
 
 
 def setup_app() -> None:
     """First Streamlit call in app.py: config + theme + session defaults."""
     st.set_page_config(
-        page_title="OMR Exam Generator & Auto Grading System",
+        page_title="Sistem Pembuat Lembar Ujian dan Penilaian OMR",
         layout="wide",
         initial_sidebar_state="expanded",
     )
     _prepare()
-    ui.collapse_sidebar_on_mobile()
+    tampilan.collapse_sidebar_on_mobile()
 
 
 def setup_page(active_key: str, show_sidebar_status: bool = True) -> None:
     """Called by each page: theme, defaults and optional sidebar indicator."""
     _prepare()
     if show_sidebar_status:
-        ui.render_sidebar_status(_template_info())
+        tampilan.render_sidebar_status(_template_info())
 
 
 def run_page(

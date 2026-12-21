@@ -1,12 +1,12 @@
-"""Template Builder — staged form, JSON import/export, local templates."""
+"""Pembuat Template — formulir bertahap, impor/ekspor JSON, template lokal."""
 import json
 
 import streamlit as st
 
-from modules.config import MAX_QUESTIONS
-from modules.template_builder import TemplateBuilder, ExamTemplate
-from modules.storage import StorageManager
-from modules import shell
+from modules.pengaturan import MAX_QUESTIONS
+from modules.buat_template import TemplateBuilder, ExamTemplate
+from modules.tahap_08_simpan_data import StorageManager
+from modules import navigasi
 
 builder = TemplateBuilder()
 storage = StorageManager()
@@ -173,7 +173,7 @@ def show():
                         for i, (q, a) in enumerate(sorted(obj.answer_key.items(), key=lambda x: int(x[0]))):
                             cols[i % 5].write(f"**{q}.** {a}")
                     if st.button("Aktifkan & Simpan", type="primary"):
-                        shell.activate_template(obj)
+                        navigasi.activate_template(obj)
                         builder.export_to_json(obj)
                         st.rerun()
             except Exception as exc:
@@ -195,7 +195,7 @@ def show():
                     if st.button("Aktifkan", key=f"act_{item['id']}", width="stretch"):
                         try:
                             obj = builder.import_from_json(item["filepath"])
-                            shell.activate_template(obj)
+                            navigasi.activate_template(obj)
                             st.rerun()
                         except Exception as exc:
                             st.error(f"Gagal: {exc}")
@@ -227,7 +227,7 @@ def _save(title, nq, no, instr, ak):
                 st.write(f"- {err}")
             return
         builder.export_to_json(obj)
-        shell.activate_template(obj)
+        navigasi.activate_template(obj)
         st.success(f"Template {obj.title} disimpan dan diaktifkan.")
         st.rerun()
     except Exception as exc:
@@ -238,11 +238,11 @@ def _load_default():
     try:
         obj = builder.get_default_template()
         builder.export_to_json(obj)
-        shell.activate_template(obj)
+        navigasi.activate_template(obj)
         st.rerun()
     except Exception as exc:
         st.error(f"Gagal memuat default: {exc}")
 
 
 if __name__ == "__main__":
-    shell.run_page("templates", show)
+    navigasi.run_page("template_ujian", show)

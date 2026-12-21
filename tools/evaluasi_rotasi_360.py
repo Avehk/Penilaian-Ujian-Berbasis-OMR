@@ -7,7 +7,7 @@ Two sweeps are run:
 
 The sheet and answer key come from the current layout, not the old 37/43
 angle test.  Run with:
-    python tools/evaluate_rotation_360.py
+    python tools/evaluasi_rotasi_360.py
 """
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from modules.pipeline import OMRPipeline
-from modules.template_builder import TemplateBuilder
+from modules.alur_utama import OMRPipeline
+from modules.buat_template import TemplateBuilder
 
 SHEET = ROOT / "report_assets" / "sheets" / "peserta_2313510_bersih.jpg"
 TEMPLATE = ROOT / "data" / "active_template.json"

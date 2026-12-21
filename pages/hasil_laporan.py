@@ -5,10 +5,10 @@ from datetime import datetime
 import pandas as pd
 import streamlit as st
 
-from modules.report_generator import ReportGenerator
-from modules.storage import StorageManager
-from modules.grading import GradingResult, QuestionResult
-from modules import shell, ui
+from modules.tahap_07_buat_laporan import ReportGenerator
+from modules.tahap_08_simpan_data import StorageManager
+from modules.tahap_05_nilai_ujian import GradingResult, QuestionResult
+from modules import navigasi, tampilan
 
 storage = StorageManager()
 report_gen = ReportGenerator()
@@ -17,7 +17,7 @@ report_gen = ReportGenerator()
 def show():
     st.header("Hasil & Laporan")
     tmpl_dict = st.session_state.get("current_template") or {}
-    ui.render_grading_context(
+    tampilan.render_grading_context(
         None if not tmpl_dict else (
             tmpl_dict.get("title", "—"),
             tmpl_dict.get("num_questions", 0),
@@ -28,14 +28,14 @@ def show():
     )
     results = st.session_state.get("grading_results", [])
     if not results:
-        st.info("Belum ada hasil pada sesi ini. Proses lembar jawaban di halaman Scanner.")
+        st.info("Belum ada hasil pada sesi ini. Proses lembar jawaban di halaman Pindai & Nilai.")
         c1, c2 = st.columns(2)
         with c1:
-            if st.button("Ke Scanner", type="primary", width="stretch"):
-                shell.go("scanner")
+            if st.button("Ke Pindai & Nilai", type="primary", width="stretch"):
+                navigasi.go("pemindai")
         with c2:
-            if st.button("Ke Template Builder", width="stretch"):
-                shell.go("templates")
+            if st.button("Ke Pembuat Template", width="stretch"):
+                navigasi.go("template_ujian")
         return
 
     successful = [r for r in results if r.get("processing_status") == "success"]
@@ -134,7 +134,7 @@ def show():
             ann = r.get("annotated_image_bytes")
             if ann:
                 st.image(ann, caption="Teranotasi", width="stretch")
-                st.download_button("Download anotasi", ann, file_name=f"annotated_{idx + 1}.png", mime="image/png", key=f"ann_{idx}")
+                st.download_button("Unduh anotasi", ann, file_name=f"annotated_{idx + 1}.png", mime="image/png", key=f"ann_{idx}")
             qres = r.get("question_results", [])
             if qres:
                 _table(qres)
@@ -146,10 +146,10 @@ def show():
                     st.success(f"Tersimpan: {path}")
                 except Exception as e:
                     st.error(f"Gagal simpan: {e}")
-            if st.button("Generate PDF laporan individu", key=f"pdfi_{idx}"):
+            if st.button("Buat PDF laporan individu", key=f"pdfi_{idx}"):
                 try:
                     pdf = report_gen.generate_pdf_report(_to_gr(r))
-                    st.download_button("Download PDF individu", pdf, file_name=f"laporan_{idx + 1}.pdf", mime="application/pdf", key=f"dlpdfi_{idx}")
+                    st.download_button("Unduh PDF individu", pdf, file_name=f"laporan_{idx + 1}.pdf", mime="application/pdf", key=f"dlpdfi_{idx}")
                 except Exception as e:
                     st.error(f"Gagal: {e}")
 
@@ -240,4 +240,4 @@ def _to_gr(r):
     )
 
 if __name__ == "__main__":
-    shell.run_page("results", show, show_sidebar_status=False)
+    navigasi.run_page("hasil_laporan", show, show_sidebar_status=False)

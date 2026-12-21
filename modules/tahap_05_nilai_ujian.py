@@ -4,7 +4,7 @@ Grading module. Compares recognized answers with answer key.
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict
 import logging
-from modules.bubble_detection import QuestionReading
+from modules.tahap_04_baca_jawaban import QuestionReading
 
 logger = logging.getLogger(__name__)
 

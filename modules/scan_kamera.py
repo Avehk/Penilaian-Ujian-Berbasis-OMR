@@ -22,8 +22,8 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
-from modules.image_preprocessing import ImagePreprocessor, PreprocessingResult
-from modules.paper_detection import PaperDetector
+from modules.tahap_01_proses_gambar import ImagePreprocessor, PreprocessingResult
+from modules.tahap_02_deteksi_kertas import PaperDetector
 
 logger = logging.getLogger(__name__)
 

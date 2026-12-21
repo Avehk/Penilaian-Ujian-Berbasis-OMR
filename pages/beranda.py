@@ -1,12 +1,12 @@
-"""Dashboard: state-based entry point, one status source, one workflow."""
+"""Beranda: titik masuk berbasis status, satu sumber status, satu alur kerja."""
 from __future__ import annotations
 
 import streamlit as st
 
-from modules import shell
-from modules.storage import StorageManager
+from modules import navigasi
+from modules.tahap_08_simpan_data import StorageManager
 
-STEPS = ("Template", "Cetak", "Scan", "Review")
+STEPS = ("Template", "Cetak", "Pindai", "Tinjau")
 
 
 def _stepper(current: int) -> None:
@@ -19,12 +19,12 @@ def _stepper(current: int) -> None:
 
 def _load_default() -> None:
     try:
-        from modules.template_builder import TemplateBuilder
+        from modules.buat_template import TemplateBuilder
 
         builder = TemplateBuilder()
         tmpl = builder.get_default_template()
         builder.export_to_json(tmpl)
-        shell.activate_template(tmpl)
+        navigasi.activate_template(tmpl)
         st.rerun()
     except Exception as exc:
         st.error(f"Gagal memuat template: {exc}")
@@ -46,8 +46,8 @@ def show() -> None:
             st.header("Mulai dengan membuat template")
             st.write("Tentukan judul ujian, jumlah soal, opsi, dan kunci jawaban sebelum mencetak lembar jawaban.")
             st.markdown('<div class="omr-actions">', unsafe_allow_html=True)
-            if st.button("Buka Template Builder", type="primary"):
-                shell.go("templates")
+            if st.button("Buka Pembuat Template", type="primary"):
+                navigasi.go("template_ujian")
             if st.button("Muat Template Default"):
                 _load_default()
             st.markdown("</div>", unsafe_allow_html=True)
@@ -66,19 +66,19 @@ def show() -> None:
     m4.metric("Tersimpan", _persisted_count())
 
     if results:
-        step, key, action, hint = 4, "results", "Buka Hasil & Laporan", "Tinjau jawaban ganda/ragu dan ekspor laporan."
+        step, key, action, hint = 4, "hasil_laporan", "Buka Hasil & Laporan", "Tinjau jawaban ganda/ragu dan ekspor laporan."
     elif outputs or has_pdf:
-        step, key, action, hint = 3, "scanner", "Proses Scan", "Pindai lembar jawaban yang sudah dicetak."
+        step, key, action, hint = 3, "pemindai", "Proses Pindai", "Pindai lembar jawaban yang sudah dicetak."
     else:
-        step, key, action, hint = 2, "answer_sheet", "Generate PDF", "Cetak lembar jawaban dari template ini."
+        step, key, action, hint = 2, "lembar_jawaban", "Buat PDF", "Cetak lembar jawaban dari template ini."
 
     with st.container(border=True):
         st.header("Langkah berikutnya")
         st.write(hint)
         if st.button(action, type="primary"):
-            shell.go(key)
+            navigasi.go(key)
     _stepper(step)
 
 
 if __name__ == "__main__":
-    shell.run_page("dashboard", show)
+    navigasi.run_page("beranda", show)

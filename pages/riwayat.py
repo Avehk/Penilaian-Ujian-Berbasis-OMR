@@ -6,8 +6,8 @@ from datetime import datetime
 import pandas as pd
 import streamlit as st
 
-from modules.storage import StorageManager
-from modules import shell
+from modules.tahap_08_simpan_data import StorageManager
+from modules import navigasi
 
 storage = StorageManager()
 
@@ -24,7 +24,7 @@ def show():
             "Hasil akan muncul di sini setelah lembar jawaban berhasil diproses."
         )
         if st.button("Ke Scanner", type="primary"):
-            shell.go("scanner")
+            navigasi.go("pemindai")
         return
 
     # --- Summary ---
@@ -151,4 +151,4 @@ def show():
                         st.error(f"Gagal menghapus: {e}")
 
 if __name__ == "__main__":
-    shell.run_page("history", show)
+    navigasi.run_page("riwayat", show)

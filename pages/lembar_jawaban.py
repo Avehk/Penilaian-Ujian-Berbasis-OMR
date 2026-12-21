@@ -2,9 +2,9 @@
 Answer Sheet Generator page — generate and download printable A4 PDF answer sheets.
 """
 import streamlit as st
-from modules.template_builder import TemplateBuilder
-from modules.pdf_generator import PDFGenerator
-from modules import shell
+from modules.buat_template import TemplateBuilder
+from modules.cetak_pdf import PDFGenerator
+from modules import navigasi
 
 
 def show():
@@ -16,8 +16,8 @@ def show():
         st.warning("Belum ada template aktif. Buat atau aktifkan template terlebih dahulu.")
         c1, c2 = st.columns(2)
         with c1:
-            if st.button("Ke Template Builder", type="primary", width="stretch"):
-                shell.go("templates")
+            if st.button("Ke Pembuat Template", type="primary", width="stretch"):
+                navigasi.go("template_ujian")
         with c2:
             if st.button("Muat Template Default", width="stretch"):
                 _load_default()
@@ -53,13 +53,13 @@ def show():
     )
 
     st.divider()
-    st.subheader("Generate PDF")
+    st.subheader("Buat PDF")
     st.info(
         "Tips cetak: gunakan skala **100% / Actual size** (hindari *Fit to page* jika memotong marker). "
         "Pastikan hasil cetak tajam dan marker sudut terlihat jelas."
     )
 
-    if st.button("Generate PDF", type="primary", width="stretch"):
+    if st.button("Buat PDF", type="primary", width="stretch"):
         with st.spinner("Membuat PDF..."):
             try:
                 pdf_bytes, layout = PDFGenerator().generate_answer_sheet(tmpl)
@@ -84,7 +84,7 @@ def show():
         name = st.session_state.get("last_pdf_name", "lembar_jawaban")
         meta = st.session_state.get("last_pdf_meta", {})
         st.download_button(
-            "Download PDF Lembar Jawaban",
+            "Unduh PDF Lembar Jawaban",
             data=pdf_bytes,
             file_name=f"lembar_jawaban_{name}.pdf",
             mime="application/pdf",
@@ -125,4 +125,4 @@ def _load_default():
         st.error(f"Gagal: {e}")
 
 if __name__ == "__main__":
-    shell.run_page("answer_sheet", show)
+    navigasi.run_page("lembar_jawaban", show)

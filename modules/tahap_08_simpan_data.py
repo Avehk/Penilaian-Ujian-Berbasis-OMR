@@ -117,6 +117,32 @@ class StorageManager:
             f.write(image_bytes)
         return str(fpath)
 
+    def save_stage_images(self, images: dict, label: str = 'scan') -> str:
+        """Save stage images in one folder using sequential Indonesian names."""
+        if not images:
+            return ''
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        safe = ''.join(c if c.isalnum() or c in ('-', '_') else '_' for c in label)[:20] or 'scan'
+        folder = SCANS_DIR / f"tahap_{timestamp}_{safe}"
+        folder.mkdir(parents=True, exist_ok=True)
+        order = [
+            ("original", "tahap_01_gambar_asli.png"),
+            ("gray", "tahap_02_grayscale.png"),
+            ("blur", "tahap_03_blur.png"),
+            ("threshold", "tahap_04_ambang_biner.png"),
+            ("edges", "tahap_05_tepi_canny.png"),
+            ("contours", "tahap_06_kontur.png"),
+            ("paper", "tahap_07_kertas_terdeteksi.png"),
+            ("warped", "tahap_08_koreksi_miring.png"),
+            ("grid", "tahap_09_grid_bulatan.png"),
+            ("annotated", "tahap_10_anotasi.png"),
+        ]
+        for key, filename in order:
+            data = images.get(key)
+            if data:
+                (folder / filename).write_bytes(data)
+        return str(folder)
+
     def export_csv(self, results: List[dict], filename: str = None) -> bytes:
         """Export results list to CSV bytes."""
         import io

@@ -1,5 +1,5 @@
 """
-pdf_generator.py - ReportLab-based PDF answer-sheet generator for the OMR
+cetak_pdf.py - ReportLab-based PDF answer-sheet generator for the OMR
 Exam Generator & Auto Grading System.
 
 Generates print-ready A4 answer sheets with:
@@ -22,11 +22,11 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas as rl_canvas
 
-from modules.config import (
+from modules.pengaturan import (
     COLUMN_H_GAP, IDENTITY_FIELDS, MARGIN_BOTTOM, MARGIN_LEFT, MARGIN_RIGHT,
     MARGIN_TOP, MARKER_INSET, MARKER_SIZE, NUM_COLUMNS, PAGE_HEIGHT, PAGE_WIDTH,
 )
-from modules.template_builder import ExamTemplate
+from modules.buat_template import ExamTemplate
 
 
 @dataclass

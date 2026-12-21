@@ -1,6 +1,6 @@
 """
-Presentation helpers. All styling lives in ui/theme.py; this module only
-injects it and renders the single shared template-status line.
+Helper tampilan. Semua gaya (CSS) ada di tema/gaya.py; modul ini hanya
+menyuntikkannya dan menampilkan satu baris status template bersama.
 """
 from __future__ import annotations
 
@@ -9,11 +9,11 @@ from typing import Optional, Tuple
 
 import streamlit as st
 
-from ui import theme
+from tema import gaya
 
 
 def apply_global_styles() -> None:
-    theme.apply_theme()
+    gaya.apply_theme()
 
 
 def collapse_sidebar_on_mobile() -> None:

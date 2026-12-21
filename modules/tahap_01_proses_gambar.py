@@ -1,6 +1,7 @@
 """
-image_preprocessing.py - Image loading, quality checking, and preprocessing
-pipeline for the OMR Exam Generator & Auto Grading System.
+tahap_01_proses_gambar.py - Image loading, quality checking, grayscale, blur,
+threshold, edges, and preprocessing for the OMR Exam Generator & Auto Grading
+System.
 
 Designed to be robust to real-world phone photos/scans: small resolution,
 uneven lighting, shadows, blur, and faint pencil marks.
@@ -16,7 +17,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from modules.config import (
+from modules.pengaturan import (
     BLUR_LAPLACIAN_THRESHOLD,
     BRIGHTNESS_DARK_THRESHOLD,
     MIN_IMAGE_HEIGHT,

@@ -2,7 +2,7 @@
 Settings & About page.
 """
 import streamlit as st
-from modules import shell
+from modules import navigasi
 
 
 def show():
@@ -88,7 +88,7 @@ def _settings_tab():
                 for k in ["grading_results", "current_template", "last_pdf_bytes", "batch_pdf", "last_scan_outputs", "confirm_clear_session"]:
                     st.session_state.pop(k, None)
                 try:
-                    from modules.storage import StorageManager
+                    from modules.tahap_08_simpan_data import StorageManager
                     StorageManager().clear_session_data()
                 except Exception:
                     pass
@@ -101,18 +101,19 @@ def _settings_tab():
 
 
 def _about_tab():
-    st.subheader("OMR Exam Generator & Auto Grading System")
+    st.subheader("Sistem Pembuat Lembar Ujian dan Penilaian OMR")
     st.markdown(
         """
 Aplikasi web untuk **membuat lembar jawaban ujian pilihan ganda (PDF A4)** dan
 **menilai otomatis** menggunakan *Optical Mark Recognition* (OMR) dengan OpenCV.
 
 ### Fitur
-- Template Builder (judul, jumlah soal, opsi, 1 kunci/soal, import/export JSON)
-- Generator PDF A4: 4 marker registrasi, kotak tulis manual Nama & Kelas, 3 kolom jawaban
-- Scanner/Upload/Kamera + Live Scan (auto per lembar) + batch processing
-- Pipeline: preprocessing → deteksi marker/kertas → koreksi perspektif → mapping koordinat → baca jawaban → grading
-- **Deteksi isian bulatan otomatis** (tanpa threshold manual); ganda/ragu tidak ditebak → manual review
+- Pembuat Template (judul, jumlah soal, opsi, 1 kunci/soal, impor/ekspor JSON)
+- Pembuat PDF A4: 4 marker registrasi, kotak tulis manual Nama & Kelas, 3 kolom jawaban
+- Unggah/Kamera + Live Scan (pindai otomatis per lembar) + proses beberapa file sekaligus
+- Alur proses: proses gambar (grayscale → blur → ambang → tepi) → deteksi kertas/marker → koreksi kemiringan → petakan bulatan → baca jawaban → nilai ujian
+- Opsi **Simpan gambar tiap tahap** ke folder `data/scans` dengan nama berurutan
+- **Deteksi isian bulatan otomatis** (tanpa ambang manual); ganda/ragu tidak ditebak → tinjau manual
 - Ekspor: CSV, JSON, PDF laporan individu/kelas, gambar teranotasi
 
 ### Teknologi
@@ -131,4 +132,4 @@ python -m streamlit run app.py
     )
 
 if __name__ == "__main__":
-    shell.run_page("settings", show)
+    navigasi.run_page("pengaturan", show)

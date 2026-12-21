@@ -2,7 +2,7 @@
 Standalone check for paper detection under simulated 3D tilt.
 
 No pytest dependency: run with
-    python tests/test_perspective_angles.py
+    python tests/test_sudut_perspektif.py
 
 It warps a known good answer sheet across yaw/pitch combinations and reports
 whether the OMR pipeline still grades the answers correctly.
@@ -19,8 +19,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from modules.pipeline import OMRPipeline
-from modules.template_builder import TemplateBuilder
+from modules.alur_utama import OMRPipeline
+from modules.buat_template import TemplateBuilder
 
 SHEET = ROOT / "data" / "scans" / "scan_20261106_193004_peserta_2301_bersih.jpg"
 EXPECTED_PERCENTAGE = 100.0

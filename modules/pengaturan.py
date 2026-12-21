@@ -1,5 +1,5 @@
 """
-config.py - Central configuration for the OMR Exam Generator & Auto Grading System.
+pengaturan.py - Central configuration for the OMR Exam Generator & Auto Grading System.
 
 All tuneable constants, layout parameters, path definitions, and processing
 settings live here so every other module can import from a single source of
