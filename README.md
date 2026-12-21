@@ -154,8 +154,3 @@ Akurasi OMR sangat dipengaruhi kualitas cetak/foto (pencahayaan, fokus, sudut, r
 - Ambang isian ditentukan otomatis per soal; tidak ada ambang manual di halaman Pengaturan.
 
 Jawaban **ganda / tidak pasti** tidak ditebak otomatis — akan ditandai untuk ditinjau manual.
-
----
-
-## Referensi
-Folder `Ref 1.pdf` dan `ref 2.pdf` disertakan di proyek sebagai bahan referensi (tidak dibaca otomatis oleh aplikasi).
