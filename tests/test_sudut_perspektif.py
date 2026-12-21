@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 from modules.alur_utama import OMRPipeline
 from modules.buat_template import TemplateBuilder
 
-SHEET = ROOT / "data" / "scans" / "scan_20261106_193004_peserta_2301_bersih.jpg"
+SHEET = ROOT / "foto_kertas" / "foto_16_peserta2313510.jpg"
 EXPECTED_PERCENTAGE = 100.0
 ANGLES = (-30, -15, 0, 15, 30)
 
